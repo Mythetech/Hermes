@@ -217,6 +217,8 @@ jobs:
     permissions:
       contents: read
       packages: write
+    outputs:
+      npm-version: ${{ steps.versioning.outputs.NPM_VERSION }}
 
     steps:
       - uses: actions/checkout@v4
@@ -277,14 +279,17 @@ jobs:
       - name: Restore
         run: dotnet restore
 
-      - name: Determine Version Suffix
+      # The npm packages take Hermes.Web's version, preview suffix included.
+      - name: Determine Versions
         id: versioning
         run: |
           if [[ "${{ github.event.inputs.publish_preview }}" == "true" ]]; then
-            echo "SUFFIX_FLAG=-p:VersionSuffix=preview.${{ github.run_number }}" >> $GITHUB_OUTPUT
+            SUFFIX_FLAG="-p:VersionSuffix=preview.${{ github.run_number }}"
           else
-            echo "SUFFIX_FLAG=" >> $GITHUB_OUTPUT
+            SUFFIX_FLAG=""
           fi
+          echo "SUFFIX_FLAG=$SUFFIX_FLAG" >> "$GITHUB_OUTPUT"
+          echo "NPM_VERSION=$(dotnet msbuild src/Hermes.Web/Hermes.Web.csproj -getProperty:Version ${SUFFIX_FLAG:+"$SUFFIX_FLAG"})" >> "$GITHUB_OUTPUT"
 
       - name: Build Hermes.Contracts
         run: dotnet build src/Hermes.Contracts/Hermes.Contracts.csproj -c Release --no-restore
@@ -372,3 +377,15 @@ jobs:
         run: |
           dotnet nuget add source --username ${{ github.actor }} --password ${{ secrets.GITHUB_TOKEN }} --store-password-in-clear-text --name github https://nuget.pkg.github.com/mythetech/index.json
           dotnet nuget push packages/*.nupkg --source github --api-key ${{ secrets.GITHUB_TOKEN }} --skip-duplicate
+
+  # Runs after the NuGet push and never holds it up. If it fails, run "Publish npm Packages" by hand with this version.
+  publish-npm:
+    needs: pack-and-publish
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/npm-publish.yml
+    with:
+      version: ${{ needs.pack-and-publish.outputs.npm-version }}
+    secrets:
+      NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
