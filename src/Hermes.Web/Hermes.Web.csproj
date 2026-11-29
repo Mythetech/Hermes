@@ -18,7 +18,7 @@
     <VersionPrefix>1.5.0</VersionPrefix>
     <PackageId>Mythetech.Hermes.Web</PackageId>
     <Authors>Mythetech</Authors>
-    <Description>JavaScript/TypeScript SPA support for Hermes desktop framework (Preview)</Description>
+    <Description>JavaScript and TypeScript frontends for the Hermes desktop framework</Description>
     <PackageTags>desktop;hermes;webview;spa;react;vue;angular;svelte;javascript;typescript</PackageTags>
     <PackageProjectUrl>https://github.com/Mythetech/Hermes</PackageProjectUrl>
     <RepositoryUrl>https://github.com/Mythetech/Hermes.git</RepositoryUrl>
