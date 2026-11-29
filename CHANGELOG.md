@@ -40,6 +40,8 @@ All notable changes to this project will be documented in this file.
 - Breaking (`Hermes.Web` preview): `HermesWebAppBuilder.Create()`, `UseStaticFiles()`, `UseSpaFallback()`, `UseDevServer()` and `UseInteropBridge` are gone, and `HermesWebApp` is `IAsyncDisposable` instead of `IDisposable`. Build with `HermesWebAppBuilder.CreateDefault(args)`, call `UseFrontend(devServer: ...)` in place of the `#if DEBUG` switch between the dev server and static files, register handlers on `app.Bridge` after `Build()`, and call `app.DisposeAsync()` after `Run()`
 - Breaking (`@mythetech/hermes-bridge` preview): `invoke(method, { timeout }, ...args)` sends the object as an argument now. Call `invokeWithOptions(method, { timeout }, ...args)` instead
 - Hermes apps read their environment from `--environment` on the command line, then `DOTNET_ENVIRONMENT`. They always ran as Production before, so a Blazor app started with `DOTNET_ENVIRONMENT` set, as launch profiles usually do, now loads `appsettings.Development.json` and reports `IsDevelopment()`
+- `ConfigureWindow` calls add up in order in `HermesBlazorAppBuilder` and `HermesWebAppBuilder`, so a later call overrides only the options it sets. Each call used to replace the one before it, so a second call dropped the first
+- `UseProductionDefaults()` turns off dev tools and the context menu after all window configuration, wherever it is called. A `ConfigureWindow` after it used to turn both back on
 - The rich clipboard API added in 1.4.6 (`HermesDataPackage`, `Clipboard.Read`, `Write`, `GetFormats`, `HasCustom`, `Clear` and `Changed`) is no longer a preview
 - The npm packages moved to the `@mythetech` scope: `@mythetech/hermes-bridge`, `@mythetech/hermes-react` and `@mythetech/hermes-svelte`. Nothing was published under `@hermes`
 - CI builds the npm packages and the web samples on every PR, fails when a build writes into the sources, and dry-runs the npm publish. The npm packages publish through npm trusted publishing after the NuGet packages, with provenance, and the "Publish npm Packages" workflow reruns that step on its own
@@ -48,6 +50,10 @@ All notable changes to this project will be documented in this file.
 
 - `Hermes.Web`: static files whose names need URL escaping, such as a space or a non-ASCII character, are served. They used to answer 404
 - `Hermes.Web`: a request can no longer reach a sibling directory whose name starts with the static root's name, such as `dist-private` next to `dist`
+- Linux: a custom scheme or request handler that returns a null stream answers 404, as on macOS and Windows. It used to answer an empty 200, and so did a handler that threw. An empty stream is an empty 200 on macOS and Linux, and a handler that throws is logged
+- Windows: in smoke mode, a custom scheme or request handler that returns a stream that cannot seek gets its response. Logging the request read the stream's length, which threw and left the request unanswered
+- `@mythetech/hermes-react`: `useInvoke` sets `error` when its call on mount fails; it used to leave it null. `useInvoke(method, { immediate: false })` skips that call, for methods that take arguments
+- `Mythetech.Hermes.Testing`: `WindowBackendRecording` records calls from several threads at once without losing them or leaving null entries
 
 ## [1.4.8] - 2026-11-22
 
