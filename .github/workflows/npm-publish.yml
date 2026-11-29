@@ -1,6 +1,7 @@
 name: Publish npm Packages
 
 # The NuGet publish calls this once its packages are pushed. Run it by hand to retry a failed npm publish.
+# npm trusted publishing checks the calling workflow, so each package trusts nuget-publish.yml and npm-publish.yml.
 on:
   workflow_call:
     inputs:
@@ -8,9 +9,6 @@ on:
         description: 'Version to publish, the one the NuGet packages got'
         required: true
         type: string
-    secrets:
-      NPM_TOKEN:
-        required: false
   workflow_dispatch:
     inputs:
       version:
@@ -34,14 +32,11 @@ jobs:
           node-version: 22
           registry-url: https://registry.npmjs.org
 
+      # Trusted publishing needs npm 11.5.1 or later; Node 22 ships npm 10.
+      - name: Install npm
+        run: npm install -g npm@11.21.2
+
       - name: Build and Publish
         env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-          NPM_CONFIG_PROVENANCE: 'true'
           VERSION: ${{ inputs.version }}
-        run: |
-          if [ -z "$NODE_AUTH_TOKEN" ]; then
-            echo "::error::The NPM_TOKEN secret is not set"
-            exit 1
-          fi
-          ./.github/scripts/publish-npm.sh "$VERSION"
+        run: ./.github/scripts/publish-npm.sh "$VERSION"

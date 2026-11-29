@@ -387,5 +387,3 @@ jobs:
     uses: ./.github/workflows/npm-publish.yml
     with:
       version: ${{ needs.pack-and-publish.outputs.npm-version }}
-    secrets:
-      NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
