@@ -370,10 +370,10 @@ public sealed class ScenarioRunner : IDisposable
             _app.MainWindow.Invoke(() => _app.MainWindow.SendMessage("request-handler-query"));
             var result = await reply.Task.WaitAsync(TimeSpan.FromSeconds(10));
 
-            var expected = $"\"loaded\":true,\"width\":{RequestHandlerProbe.Width},\"height\":{RequestHandlerProbe.Height}";
+            var expected = $"\"loaded\":true,\"width\":{RequestHandlerProbe.Width},\"height\":{RequestHandlerProbe.Height},\"missingStatus\":404";
             var lastUrl = RequestHandlerProbe.LastUrl;
             TestReporter.Assert("request-handler",
-                result.Contains(expected) && lastUrl is not null && lastUrl.Contains("/hermes-test/pixel.png?probe="),
+                result.Contains(expected) && lastUrl is not null && lastUrl.Contains("/hermes-test/missing.txt?probe="),
                 $"The page reported {result}, and the handler was last asked for '{lastUrl}'");
         }
         catch (Exception ex)

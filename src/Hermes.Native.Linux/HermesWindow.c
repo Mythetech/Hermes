@@ -434,48 +434,43 @@ static void on_screen_changed(GtkWidget* widget, GdkScreen* prev_screen, gpointe
 // Custom URI Scheme Handler
 // ============================================================================
 
+static void finish_scheme_request(WebKitURISchemeRequest* request, GInputStream* stream, gint64 length,
+                                  guint status, const char* reason, const char* contentType) {
+    SoupMessageHeaders* headers = soup_message_headers_new(SOUP_MESSAGE_HEADERS_RESPONSE);
+    soup_message_headers_append(headers, "Access-Control-Allow-Origin", "app://localhost");
+    soup_message_headers_append(headers, "Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+    soup_message_headers_append(headers, "Access-Control-Allow-Headers", "Content-Type, Authorization");
+    soup_message_headers_append(headers, "Access-Control-Allow-Credentials", "true");
+
+    WebKitURISchemeResponse* response = webkit_uri_scheme_response_new(stream, length);
+    webkit_uri_scheme_response_set_status(response, status, reason);
+    webkit_uri_scheme_response_set_content_type(response, contentType);
+    webkit_uri_scheme_response_set_http_headers(response, headers);
+
+    webkit_uri_scheme_request_finish_with_response(request, response);
+    g_object_unref(response);
+}
+
 static void on_uri_scheme_request(WebKitURISchemeRequest* request, gpointer user_data) {
     HermesWindow* hw = (HermesWindow*)user_data;
     const char* uri = webkit_uri_scheme_request_get_uri(request);
 
-    if (!hw->onCustomScheme) {
-        // Return empty response
-        GInputStream* stream = g_memory_input_stream_new();
-        webkit_uri_scheme_request_finish(request, stream, 0, "text/plain");
-        g_object_unref(stream);
+    int numBytes = 0;
+    char* contentType = NULL;
+    void* data = hw->onCustomScheme ? hw->onCustomScheme(uri, &numBytes, &contentType) : NULL;
+
+    // A null buffer means the handler had no content; an empty one is a real, empty response.
+    if (!data) {
+        GInputStream* empty = g_memory_input_stream_new();
+        finish_scheme_request(request, empty, 0, 404, "Not Found", "text/plain");
+        g_object_unref(empty);
         return;
     }
 
-    int numBytes = 0;
-    char* contentType = NULL;
-    void* data = hw->onCustomScheme(uri, &numBytes, &contentType);
-
-    if (data && numBytes > 0) {
-        // Create input stream from data
-        GInputStream* stream = g_memory_input_stream_new_from_data(data, numBytes, g_free);
-
-        // Create response with CORS headers
-        SoupMessageHeaders* headers = soup_message_headers_new(SOUP_MESSAGE_HEADERS_RESPONSE);
-        soup_message_headers_append(headers, "Access-Control-Allow-Origin", "app://localhost");
-        soup_message_headers_append(headers, "Access-Control-Allow-Methods", "GET, POST, OPTIONS");
-        soup_message_headers_append(headers, "Access-Control-Allow-Headers", "Content-Type, Authorization");
-        soup_message_headers_append(headers, "Access-Control-Allow-Credentials", "true");
-
-        WebKitURISchemeResponse* response = webkit_uri_scheme_response_new(stream, numBytes);
-        webkit_uri_scheme_response_set_content_type(response, contentType ? contentType : "application/octet-stream");
-        webkit_uri_scheme_response_set_http_headers(response, headers);
-
-        webkit_uri_scheme_request_finish_with_response(request, response);
-
-        g_object_unref(response);
-        g_object_unref(stream);
-        if (contentType) g_free(contentType);
-    } else {
-        // Return empty response
-        GInputStream* stream = g_memory_input_stream_new();
-        webkit_uri_scheme_request_finish(request, stream, 0, "text/plain");
-        g_object_unref(stream);
-    }
+    GInputStream* stream = g_memory_input_stream_new_from_data(data, numBytes, g_free);
+    finish_scheme_request(request, stream, numBytes, 200, "OK", contentType ? contentType : "application/octet-stream");
+    g_object_unref(stream);
+    if (contentType) g_free(contentType);
 }
 
 static gboolean on_web_process_terminated(WebKitWebView* webView,

@@ -32,6 +32,7 @@ public sealed class HermesBlazorAppBuilder : IHostApplicationBuilder
     private readonly List<RootComponentRegistration> _rootComponents = new();
     private IFileProvider? _fileProvider;
     private Action<HermesWindowOptions>? _windowConfiguration;
+    private bool _productionDefaults;
     private string _hostPage = "index.html";
     private string? _loadingHtml;
     private bool _deferWindowShow;
@@ -140,11 +141,13 @@ public sealed class HermesBlazorAppBuilder : IHostApplicationBuilder
     }
 
     /// <summary>
-    /// Configures the main window.
+    /// Configures the main window. Calls add up and run in order, so a later call overrides only the options it sets.
     /// </summary>
     public HermesBlazorAppBuilder ConfigureWindow(Action<HermesWindowOptions> configure)
     {
-        _windowConfiguration = configure;
+        ArgumentNullException.ThrowIfNull(configure);
+        var earlier = _windowConfiguration;
+        _windowConfiguration = earlier is null ? configure : options => { earlier(options); configure(options); };
         return this;
     }
 
@@ -178,16 +181,11 @@ public sealed class HermesBlazorAppBuilder : IHostApplicationBuilder
     /// <remarks>
     /// This method should be called for production builds to prevent end users from
     /// accessing browser developer tools or context menu items like "Inspect Element".
+    /// It wins over <see cref="ConfigureWindow"/> whether it is called before or after it.
     /// </remarks>
     public HermesBlazorAppBuilder UseProductionDefaults()
     {
-        var existing = _windowConfiguration;
-        _windowConfiguration = opts =>
-        {
-            existing?.Invoke(opts);
-            opts.DevToolsEnabled = false;
-            opts.ContextMenuEnabled = false;
-        };
+        _productionDefaults = true;
         return this;
     }
 
@@ -271,10 +269,16 @@ public sealed class HermesBlazorAppBuilder : IHostApplicationBuilder
     [RequiresUnreferencedCode("Blazor WebView uses reflection for component instantiation")]
     private HermesBlazorApp BuildCore(HermesWindow window)
     {
-        if (_windowConfiguration is not null)
+        if (_windowConfiguration is not null || _productionDefaults)
         {
             var options = new HermesWindowOptions();
-            _windowConfiguration(options);
+            _windowConfiguration?.Invoke(options);
+            if (_productionDefaults)
+            {
+                options.DevToolsEnabled = false;
+                options.ContextMenuEnabled = false;
+            }
+
             ApplyOptions(window, options);
         }
 

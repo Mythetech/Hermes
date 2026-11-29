@@ -22,8 +22,8 @@ Build a native desktop framework for a premium IDE with first-class native menu 
 | Platform | WebView | Menus | Dialogs | Native Code |
 |----------|---------|-------|---------|-------------|
 | **Windows** | Microsoft.Web.WebView2 (NuGet) | CsWin32 P/Invoke | CsWin32 P/Invoke | **None** |
-| **Linux** | WebKitGTK via thin C shim | Thin C shim (GTK3) | Thin C shim (GTK3) | ~2,700 LOC |
-| **macOS** | Thin Obj-C wrapper for WebKit | Thin Obj-C for NSMenu | Thin Obj-C for NSPanel | ~3,800 LOC |
+| **Linux** | WebKitGTK via thin C shim | Thin C shim (GTK3) | Thin C shim (GTK3) | C shim |
+| **macOS** | Thin Obj-C wrapper for WebKit | Thin Obj-C for NSMenu | Thin Obj-C for NSPanel | Objective-C shim |
 
 ### Key Dependencies
 ```xml
@@ -55,7 +55,7 @@ Hermes/
 │   │   ├── Notifications/        # NativeNotificationCenter, options, toast XML
 │   │   └── HermesWindow.cs       # Facade over platform backends
 │   │
-│   ├── Hermes.Native.macOS/      # ONLY native code needed (~3,100 LOC Obj-C)
+│   ├── Hermes.Native.macOS/      # Objective-C shim for AppKit and WKWebView
 │   │   ├── HermesWindow.m        # NSWindow + WKWebView
 │   │   ├── HermesMenu.m          # NSMenu
 │   │   ├── HermesDialogs.m       # NSOpenPanel, NSSavePanel
@@ -216,7 +216,7 @@ on the UI thread only; pure managed composition may run on workers.
 - [x] Verify on Linux
 
 ### Phase 4: macOS Backend (Thin Native Layer)
-- [x] Create Hermes.Native.macOS (Objective-C, ~500 LOC)
+- [x] Create Hermes.Native.macOS (Objective-C)
 - [x] Create LibraryImport bindings in C#
 - [x] Implement MacWindowBackend calling native library
 - [x] Verify on macOS
@@ -289,19 +289,3 @@ HermesBlazorAppBuilder.cs
 HermesWebViewManager.cs
 HermesDispatcher.cs
 ```
-
----
-
-## Estimated Scope
-
-| Component | Estimated LOC | Language |
-|-----------|---------------|----------|
-| Core abstractions & HermesWindow | ~500 | C# |
-| Windows backend | ~800 | C# |
-| Linux backend | ~600 | C# |
-| macOS native | ~3,100 | Objective-C |
-| Linux native | ~1,800 | C |
-| macOS backend (C# interop) | ~300 | C# |
-| Menu system | ~400 | C# |
-| Blazor integration | ~600 | C# |
-| **Total** | **~8,100** | Mostly C# |

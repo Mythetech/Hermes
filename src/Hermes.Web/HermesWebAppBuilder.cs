@@ -91,11 +91,13 @@ public sealed class HermesWebAppBuilder : IHostApplicationBuilder
     internal Func<Uri, TimeSpan, bool> ProbeDevServer { get; set; } = DevServerProbe.IsListening;
 
     /// <summary>
-    /// Configures the main window.
+    /// Configures the main window. Calls add up and run in order, so a later call overrides only the options it sets.
     /// </summary>
     public HermesWebAppBuilder ConfigureWindow(Action<HermesWindowOptions> configure)
     {
-        _windowConfiguration = configure;
+        ArgumentNullException.ThrowIfNull(configure);
+        var earlier = _windowConfiguration;
+        _windowConfiguration = earlier is null ? configure : options => { earlier(options); configure(options); };
         return this;
     }
 

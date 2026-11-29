@@ -131,7 +131,13 @@
                     if (msg === 'request-handler-query' || msg.type === 'request-handler-query') {
                         var img = new Image();
                         img.onload = function() {
-                            window.external.sendMessage(JSON.stringify({ type: 'request-handler', loaded: true, width: img.naturalWidth, height: img.naturalHeight }));
+                            // A path the handler has no content for must answer 404 on every platform
+                            var report = function(missingStatus) {
+                                window.external.sendMessage(JSON.stringify({ type: 'request-handler', loaded: true, width: img.naturalWidth, height: img.naturalHeight, missingStatus: missingStatus }));
+                            };
+                            fetch('/hermes-test/missing.txt?probe=' + Date.now())
+                                .then(function(response) { report(response.status); })
+                                .catch(function(error) { report('fetch failed: ' + error); });
                         };
                         img.onerror = function() {
                             window.external.sendMessage(JSON.stringify({ type: 'request-handler', loaded: false }));
