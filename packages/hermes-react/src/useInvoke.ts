@@ -9,9 +9,15 @@ export interface UseInvokeResult<TResult> {
   refetch: () => Promise<TResult>;
 }
 
-export function useInvoke<TResult = unknown>(method: string): UseInvokeResult<TResult> {
+export interface UseInvokeOptions {
+  /** Calls the method with no arguments on mount. Defaults to true; set false for methods that take arguments. */
+  immediate?: boolean;
+}
+
+export function useInvoke<TResult = unknown>(method: string, options: UseInvokeOptions = {}): UseInvokeResult<TResult> {
+  const immediate = options.immediate ?? true;
   const [data, setData] = useState<TResult | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(immediate);
   const [error, setError] = useState<Error | null>(null);
   const mountedRef = useRef(true);
   const lastArgsRef = useRef<unknown[]>([]);
@@ -45,6 +51,12 @@ export function useInvoke<TResult = unknown>(method: string): UseInvokeResult<TR
     mountedRef.current = true;
     let cancelled = false;
 
+    if (!immediate) {
+      return () => {
+        mountedRef.current = false;
+      };
+    }
+
     bridge.invoke<TResult>(method)
       .then(result => {
         if (!cancelled) {
@@ -52,8 +64,9 @@ export function useInvoke<TResult = unknown>(method: string): UseInvokeResult<TR
           setLoading(false);
         }
       })
-      .catch(() => {
+      .catch(err => {
         if (!cancelled) {
+          setError(err instanceof Error ? err : new Error(String(err)));
           setLoading(false);
         }
       });
@@ -62,7 +75,7 @@ export function useInvoke<TResult = unknown>(method: string): UseInvokeResult<TR
       cancelled = true;
       mountedRef.current = false;
     };
-  }, [method]);
+  }, [method, immediate]);
 
   return { data, loading, error, invoke, refetch };
 }

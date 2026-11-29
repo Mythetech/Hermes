@@ -734,7 +734,8 @@ internal sealed class LinuxWindowBackend : IHermesWindowBackend
                     var data = ms.ToArray();
 
                     numBytes = data.Length;
-                    var resultPtr = Marshal.AllocHGlobal(numBytes);
+                    // Never a null buffer for empty content: null is how the native side answers 404.
+                    var resultPtr = Marshal.AllocHGlobal(Math.Max(numBytes, 1));
                     Marshal.Copy(data, 0, resultPtr, numBytes);
 
                     // Use Content-Type from handler if provided, otherwise fall back to extension-based detection
@@ -745,9 +746,9 @@ internal sealed class LinuxWindowBackend : IHermesWindowBackend
                 }
             }
         }
-        catch
+        catch (Exception ex)
         {
-            // Return null for errors
+            Diagnostics.HermesLogger.Warning($"The custom scheme handler for {url} threw {ex.GetType().Name}: {ex.Message}");
         }
 
         return IntPtr.Zero;

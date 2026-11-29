@@ -41,14 +41,13 @@
     // Send response
     [urlSchemeTask didReceiveResponse:response];
 
-    if (responseData && numBytes > 0) {
-        NSData* data = [NSData dataWithBytes:responseData length:numBytes];
-        [urlSchemeTask didReceiveData:data];
+    if (responseData) {
+        if (numBytes > 0) {
+            [urlSchemeTask didReceiveData:[NSData dataWithBytes:responseData length:numBytes]];
+        }
         free(responseData);
-    } else if (statusCode == 404) {
-        // Send empty 404 body
-        NSData* emptyData = [@"Not Found" dataUsingEncoding:NSUTF8StringEncoding];
-        [urlSchemeTask didReceiveData:emptyData];
+    } else {
+        [urlSchemeTask didReceiveData:[@"Not Found" dataUsingEncoding:NSUTF8StringEncoding]];
     }
 
     [urlSchemeTask didFinish];

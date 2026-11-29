@@ -79,6 +79,8 @@ public sealed record RecordedEvent
 /// </summary>
 public sealed class WindowBackendRecording
 {
+    // Backends record from the UI thread and the thread pool at once, and List<T> loses or nulls racing adds.
+    private readonly Lock _gate = new();
     private readonly List<MethodCall> _methodCalls = [];
     private readonly List<PropertyChange> _propertyChanges = [];
     private readonly List<RecordedEvent> _events = [];
@@ -125,45 +127,63 @@ public sealed class WindowBackendRecording
 
     internal void RecordMethodCall(string methodName, params object?[] arguments)
     {
-        _methodCalls.Add(new MethodCall
+        lock (_gate)
         {
-            MethodName = methodName,
-            Arguments = arguments
-        });
+            _methodCalls.Add(new MethodCall
+            {
+                MethodName = methodName,
+                Arguments = arguments
+            });
+        }
     }
 
     internal void RecordPropertyChange(string propertyName, object? oldValue, object? newValue)
     {
-        _propertyChanges.Add(new PropertyChange
+        lock (_gate)
         {
-            PropertyName = propertyName,
-            OldValue = oldValue,
-            NewValue = newValue
-        });
+            _propertyChanges.Add(new PropertyChange
+            {
+                PropertyName = propertyName,
+                OldValue = oldValue,
+                NewValue = newValue
+            });
+        }
     }
 
     internal void RecordEvent(string eventName, params object?[] arguments)
     {
-        _events.Add(new RecordedEvent
+        lock (_gate)
         {
-            EventName = eventName,
-            Arguments = arguments
-        });
+            _events.Add(new RecordedEvent
+            {
+                EventName = eventName,
+                Arguments = arguments
+            });
+        }
     }
 
     internal void RecordWebMessageReceived(string message)
     {
-        _webMessagesReceived.Add(message);
+        lock (_gate)
+        {
+            _webMessagesReceived.Add(message);
+        }
     }
 
     internal void RecordWebMessageSent(string message)
     {
-        _webMessagesSent.Add(message);
+        lock (_gate)
+        {
+            _webMessagesSent.Add(message);
+        }
     }
 
     internal void RecordNavigation(string url)
     {
-        _navigations.Add(url);
+        lock (_gate)
+        {
+            _navigations.Add(url);
+        }
     }
 
     internal void RecordDragAction(string action)
@@ -176,13 +196,16 @@ public sealed class WindowBackendRecording
     /// </summary>
     public void Clear()
     {
-        _methodCalls.Clear();
-        _propertyChanges.Clear();
-        _events.Clear();
-        _webMessagesReceived.Clear();
-        _webMessagesSent.Clear();
-        _navigations.Clear();
-        _lastDragAction = null;
+        lock (_gate)
+        {
+            _methodCalls.Clear();
+            _propertyChanges.Clear();
+            _events.Clear();
+            _webMessagesReceived.Clear();
+            _webMessagesSent.Clear();
+            _navigations.Clear();
+            _lastDragAction = null;
+        }
     }
 
     /// <summary>
