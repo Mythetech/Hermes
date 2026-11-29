@@ -15,8 +15,7 @@
 
   <!-- NuGet Package Metadata -->
   <PropertyGroup>
-    <VersionPrefix>0.2.0</VersionPrefix>
-    <VersionSuffix>preview.1</VersionSuffix>
+    <VersionPrefix>1.5.0</VersionPrefix>
     <PackageId>Mythetech.Hermes.Web</PackageId>
     <Authors>Mythetech</Authors>
     <Description>JavaScript/TypeScript SPA support for Hermes desktop framework (Preview)</Description>
