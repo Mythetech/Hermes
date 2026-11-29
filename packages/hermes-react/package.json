@@ -33,7 +33,7 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "https://github.com/Mythetech/Hermes.git",
+    "url": "git+https://github.com/Mythetech/Hermes.git",
     "directory": "packages/hermes-react"
   },
   "keywords": [

@@ -1,0 +1,42 @@
+name: Publish npm Packages
+
+# The NuGet publish calls this once its packages are pushed. Run it by hand to retry a failed npm publish.
+# npm trusted publishing checks the calling workflow, so each package trusts nuget-publish.yml and npm-publish.yml.
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: 'Version to publish, the one the NuGet packages got'
+        required: true
+        type: string
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version to publish, the one the NuGet packages got (for example 1.5.0 or 1.5.0-preview.42)'
+        required: true
+        type: string
+
+jobs:
+  publish:
+    name: Publish npm Packages
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          registry-url: https://registry.npmjs.org
+
+      # Trusted publishing needs npm 11.5.1 or later; Node 22 ships npm 10.
+      - name: Install npm
+        run: npm install -g npm@11.21.2
+
+      - name: Build and Publish
+        env:
+          VERSION: ${{ inputs.version }}
+        run: ./.github/scripts/publish-npm.sh "$VERSION"
