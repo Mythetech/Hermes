@@ -343,6 +343,17 @@ jobs:
             ${{ steps.versioning.outputs.SUFFIX_FLAG }} \
             -o packages
 
+      - name: Build Hermes.Testing
+        run: dotnet build src/Hermes.Testing/Hermes.Testing.csproj -c Release --no-restore
+
+      - name: Pack Hermes.Testing
+        run: |
+          dotnet pack src/Hermes.Testing/Hermes.Testing.csproj \
+            -c Release \
+            --no-build \
+            ${{ steps.versioning.outputs.SUFFIX_FLAG }} \
+            -o packages
+
       - name: Upload Packages
         uses: actions/upload-artifact@v4
         with:
