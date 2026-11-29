@@ -44,14 +44,12 @@ The framework does not implement custom JavaScript engines, parsers, or network 
 - Custom Schemes: HTTP-like requests intercepted by .NET handler, responses returned as streams
 - Native P/Invoke: Platform backends communicate with native libraries for window management
 
-### What Hermes Does NOT Do
+### Network, Processes and Files
 
-The framework intentionally excludes:
-
-- **Direct network requests** - All HTTP/WebSocket handled by WebView engine
-- **Credential storage** - Applications must implement their own secure storage
-- **Process spawning** - No `Process.Start()` or shell execution in the core library
-- **File system access** - Beyond window state persistence in standard app data directories
+- **Network:** the page's HTTP and WebSocket traffic is the WebView's own. Hermes itself connects only to development servers: `Hermes.Web` probes the dev server passed to `UseFrontend` in the Development environment, and Blazor hot reload listens on a loopback port under `dotnet watch`.
+- **Credentials:** Hermes stores none. Applications must implement their own secure storage.
+- **Processes:** Hermes starts one only when the app calls `Opener`. `OpenUrl` accepts only `http` and `https` URLs, but `OpenFile` and `RevealInFileManager` take any path, so never pass them a path the page supplied without checking it.
+- **Files:** Hermes writes window state and the key-value store under its app data directory, WebView2's user data under `%LOCALAPPDATA%\Hermes\WebView2` on Windows, a launch-at-login entry when the app enables autostart, and a smoke verdict file when `HERMES_SMOKE_TEST_RESULT` names one.
 
 ## Configuration for Production
 
@@ -77,29 +75,29 @@ window.SetContextMenuEnabled(false);
 
 This prevents users from accessing "Inspect Element" or other browser-provided menu items.
 
-### Custom Scheme Handlers
+### Custom Scheme and Request Handlers
 
-If you register custom scheme handlers:
+A handler registered with `RegisterCustomScheme` or `MapRequestHandler` answers any URL the page asks for under its scheme or path, so validate the path before it reaches the file system:
 
 ```csharp
-window.RegisterCustomScheme("myscheme", (url) => {
-    // IMPORTANT: Validate the URL path
-    var uri = new Uri(url);
-    var path = uri.AbsolutePath;
+var root = Path.GetFullPath(allowedRoot) + Path.DirectorySeparatorChar;
+var scheme = OperatingSystem.IsWindows() ? "http" : "app";
 
-    // Prevent path traversal
-    if (path.Contains(".."))
+window.RegisterCustomScheme(scheme, url =>
+{
+    // AbsolutePath leaves %2F and %2E escaped, so unescape it before checking it
+    var path = Uri.UnescapeDataString(new Uri(url).AbsolutePath).TrimStart('/');
+    var fullPath = Path.GetFullPath(Path.Combine(root, path));
+
+    // The trailing separator on root keeps a sibling such as "media-private" from passing for "media"
+    if (!fullPath.StartsWith(root, StringComparison.Ordinal) || !File.Exists(fullPath))
         return (null, null);
 
-    // Only serve from allowed directory
-    var safePath = Path.GetFullPath(Path.Combine(AllowedRoot, path.TrimStart('/')));
-    if (!safePath.StartsWith(AllowedRoot))
-        return (null, null);
-
-    // Serve the file
-    return (File.OpenRead(safePath), GetContentType(path));
+    return (File.OpenRead(fullPath), null);
 });
 ```
+
+A null stream answers 404, and a null content type is inferred from the file extension. On Windows, WebView2 cannot navigate the top-level page to a custom scheme, so Hermes serves the app from `http://localhost` there and an `http` handler sees only requests for that origin.
 
 ## Known Considerations
 
@@ -121,7 +119,7 @@ That makes a cross-origin iframe a safe place for untrusted content, such as a p
 
 ### WebMessage Size
 
-Individual WebMessage size is not limited by the framework. Applications should validate and limit message sizes in their Blazor components to prevent memory exhaustion.
+Individual WebMessage size is not limited by the framework. Applications should validate and limit what their handlers accept, in Blazor components, `Hermes.Web` bridge handlers and `OnWebMessage` handlers alike, to prevent memory exhaustion.
 
 ### Static Asset Provider
 
@@ -133,9 +131,9 @@ Window position and size are stored in plaintext JSON at platform-specific locat
 
 - Windows: `%LOCALAPPDATA%\Hermes\WindowState\`
 - macOS: `~/Library/Application Support/Hermes/WindowState/`
-- Linux: `~/.local/share/Hermes/WindowState/`
+- Linux: `$XDG_DATA_HOME/Hermes/WindowState/` (`~/.local/share/Hermes/WindowState/` when it is unset)
 
-This data reveals application usage patterns but contains no credentials or sensitive content.
+This data reveals application usage patterns but contains no credentials or sensitive content. The key-value store writes plaintext JSON the same way, under `KvStore`, so keep secrets out of it.
 
 ## Secure Development Practices
 
@@ -152,7 +150,8 @@ This data reveals application usage patterns but contains no credentials or sens
 Treat all WebMessage input as untrusted:
 
 ```csharp
-backend.WebMessageReceived += (message) => {
+window.OnWebMessage(message =>
+{
     // Validate JSON structure
     if (!TryParseMessage(message, out var command))
         return;
@@ -167,21 +166,23 @@ backend.WebMessageReceived += (message) => {
 
     // Process
     HandleCommand(command);
-};
+});
 ```
+
+`Hermes.Web` bridge handlers get typed arguments, but still check ranges and sizes, and keep exception messages free of internals: a handler that throws rejects the call with its message, so the page sees it.
 
 ### Content Security Policy
 
-Add CSP headers to your HTML to restrict script execution:
+Add a CSP meta tag to your host page to limit what injected markup can do:
 
 ```html
 <meta
   http-equiv="Content-Security-Policy"
-  content="default-src 'self'; script-src 'self' 'unsafe-eval'; style-src 'self' 'unsafe-inline';"
+  content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:"
 />
 ```
 
-For Blazor applications, `'unsafe-eval'` is required for WebAssembly.
+Hermes inlines `blazor.webview.js` into a Blazor app's host page, so a `script-src` without `'unsafe-inline'` stops Blazor from starting. The app's origin differs per platform and under hot reload, so test a policy on Windows, macOS and Linux before shipping it.
 
 ### Keep WebView Updated
 
