@@ -2,22 +2,79 @@
 
 All notable changes to this project will be documented in this file.
 
-## [Unreleased]
+## [1.5.0] - 2026-11-29
 
 ### Added
 
-- `Mythetech.Hermes.Hosting`: the generic host and smoke mode plumbing shared by Hermes apps. `Hermes.Blazor` depends on it
+- **Hermes.Web**: desktop apps with a JavaScript or TypeScript frontend, such as React or Svelte, instead of Blazor. `Mythetech.Hermes.Web` leaves preview and shares the other packages' version (it was `0.2.0-preview.1`), and `@mythetech/hermes-bridge`, `@mythetech/hermes-react` and `@mythetech/hermes-svelte` are published to npm for the first time, at the same version
+  - `HermesWebAppBuilder` is a generic host builder like `HermesBlazorAppBuilder`, with `Services`, `Configuration`, `Logging`, `Metrics` and `Environment`. `CreateDefault(args)` adds `appsettings.json`, the environment's file, environment variables and the command line, and `CreateSlimBuilder(args)` adds none of them. Hosted services start once the window shows and stop in `DisposeAsync()`, and the window, the bridge, `IClipboard`, `IDragDrop`, `IGlobalHotkeys` and `INativeNotifications` resolve from the app's services
+  - `UseFrontend(devServer: "http://localhost:5173")` opens the dev server when the app runs in the Development environment and the dev server accepts a connection within `HermesFrontendOptions.DevServerProbeTimeout` (500 ms by default). Otherwise it serves the built frontend from `wwwroot` (`StaticFilesPath`), with SPA fallback on by default, and when there is neither, the window shows a page saying what to start or build. See [Dev Server](SECURITY.md#dev-server-hermesweb) for what that means for a published app
+  - Bridge handlers are registered on the built app with `app.Bridge.Handle` and `HandleAsync`, and run on the thread pool, so a slow handler never freezes the window. They take up to four arguments and an optional last `CancellationToken`, which is cancelled when the window closes
+  - Results, arguments and event data can be any JSON-serializable type, such as records, arrays and dictionaries, written with web defaults (camelCase). Trimmed and native AOT apps add a `JsonSerializerContext` for their types to `app.Bridge.SerializerOptions`
+  - A call with the wrong number of arguments is rejected with a message naming the method and both counts. A handler that throws rejects the call with its message and logs a warning
+  - `app.Bridge.On` returns a subscription to dispose, and events are handled one at a time in arrival order without holding up calls from the page. `Send` can be called from any thread and does nothing once the app has shut down
+  - The package ships MSBuild targets that put the frontend's build output in `wwwroot` next to the app. Every build and publish copies `frontend/dist` there when it exists; `dotnet publish` and Release builds run `npm ci` and `npm run build` first, each only when its inputs changed, and Debug builds never run them. `HermesFrontendRoot`, `HermesFrontendDist`, `HermesFrontendInstallCommand` and `HermesFrontendBuildCommand` change the folders and commands, and `HermesFrontendBuild` set to `false` or `true` skips or forces the commands
+  - A failing frontend command fails the build with `HERMESWEB001`, which names the command, carries its output and says how to skip it. The commands run once per project, not once per configuration, framework or runtime
+  - Smoke mode (`HERMES_SMOKE_TEST=1`) runs the same contract as in Blazor apps: first render is the page's ready signal, the checks and gates registered in `app.Services` run, and uncaught errors and unhandled rejections in the page fail the run. `@mythetech/hermes-bridge` sends both when its module loads, so import it from the app's entry module. Errors the page marks handled with `preventDefault` are left out, and outside smoke mode page errors are logged
+  - `bridge.invokeWithOptions(method, { timeout }, ...args)` sets a call's timeout, and `bridge.invoke` sends every argument it is given
+  - The vanilla TypeScript, React and Svelte samples pick their frontend from the environment, and CI boots each one in smoke mode on Windows, macOS and Linux
+- **Global hotkeys** (in the packages since 1.4.6, recorded here): `GlobalHotkeys.RegisterAsync(id, accelerator)` registers a system-wide shortcut such as `"Ctrl+Shift+K"`, and `GlobalHotkeys.Activated` reports its id when it is pressed, including in apps with no window. `UnregisterAsync` releases it, and Blazor apps inject `IGlobalHotkeys`
+  - Accelerators use the menu syntax, where Ctrl means Command on macOS and Meta means Control there. One key and at least one modifier; an invalid or reserved accelerator throws `ArgumentException`
+  - The returned `HermesHotkeyResult` reports a conflict with another app, the limit of `GlobalHotkeys.MaxRegistrations` (128), a refusal or an unsupported desktop, with a `Reason`. Both calls take a `CancellationToken`. Await them rather than blocking on them, since they can need the message loop
+  - macOS: Carbon `RegisterEventHotKey`. A shortcut another app holds, such as Spotlight's Cmd+Space, comes back as a conflict
+  - Windows: `RegisterHotKey`, on a message-only window with a thread of its own
+  - Linux: X11 grabs the keys on the root window. Wayland binds them through the desktop's GlobalShortcuts portal (GNOME 48 or later, recent KDE), which asks the user to approve them and needs `HermesApplication.AppId`
+- `HermesApplication.AppId` (in the packages since 1.4.6) sets the app's reverse-DNS id, such as `com.mythetech.Horizon`, which Linux desktop portals use to identify the app. Notifications use it as their default app id
+- **Drag and drop** (in the packages since 1.4.6, recorded here): windows opt in with `HermesWindowOptions.DragDrop` or `SetDragDrop(true)`
+  - Data dropped from another app raises `HermesWindow.Dropped` with real file paths, and the page gets a `hermesdrop` event carrying a drop ID that `TryGetDrop` resolves. Blazor apps use `@onhermesdrop`, whose `HermesDropEventArgs` carry the data, and inject `IDragDrop`
+  - Paths never reach the page: it sees names, sizes and types, and only the app can resolve a drop ID. File inputs keep the browser's own drop handling, text dropped on a text field is inserted as usual, and drags within the page are left alone
+  - `StartDragAsync` drags a `HermesDataPackage` out of the window to other apps, offering Copy, and returns whether a target accepted it. Call it from a `dragstart` the page cancels
+  - `HermesDataPackage` gains `Url`, carried on the clipboard and in drags on every platform
+  - Windows: drops carry files, text, HTML and URLs. Images offered only as PNG and custom types are not available in drops there
+- `Mythetech.Hermes.Hosting`: the generic host and smoke mode plumbing shared by Hermes apps. `Hermes.Blazor` and `Hermes.Web` depend on it
+- `Mythetech.Hermes.Testing` is published to NuGet for the first time: recording and mock backends and assertions for testing Hermes apps without a native window
 
 ### Changed
 
 - Breaking: the smoke mode types moved from `Hermes.Blazor.Diagnostics` to `Hermes.Diagnostics` in `Mythetech.Hermes.Hosting`: `IHermesSmokeCheck`, `IHermesSmokeCheckSource`, `IHermesSmokeSession`, `AddHermesSmokeCheck`, `AddHermesSmokeCheckSource` and `AddHermesSmokeGate`. Replace `using Hermes.Blazor.Diagnostics;` with `using Hermes.Diagnostics;`
+- Breaking (`Hermes.Web` preview): `HermesWebAppBuilder.Create()`, `UseStaticFiles()`, `UseSpaFallback()`, `UseDevServer()` and `UseInteropBridge` are gone, and `HermesWebApp` is `IAsyncDisposable` instead of `IDisposable`. Build with `HermesWebAppBuilder.CreateDefault(args)`, call `UseFrontend(devServer: ...)` in place of the `#if DEBUG` switch between the dev server and static files, register handlers on `app.Bridge` after `Build()`, and call `app.DisposeAsync()` after `Run()`
+- Breaking (`@mythetech/hermes-bridge` preview): `invoke(method, { timeout }, ...args)` sends the object as an argument now. Call `invokeWithOptions(method, { timeout }, ...args)` instead
+- Hermes apps read their environment from `--environment` on the command line, then `DOTNET_ENVIRONMENT`. They always ran as Production before, so a Blazor app started with `DOTNET_ENVIRONMENT` set, as launch profiles usually do, now loads `appsettings.Development.json` and reports `IsDevelopment()`
+- `ConfigureWindow` calls add up in order in `HermesBlazorAppBuilder` and `HermesWebAppBuilder`, so a later call overrides only the options it sets. Each call used to replace the one before it, so a second call dropped the first
+- `UseProductionDefaults()` turns off dev tools and the context menu after all window configuration, wherever it is called. A `ConfigureWindow` after it used to turn both back on
+- The rich clipboard API added in 1.4.6 (`HermesDataPackage`, `Clipboard.Read`, `Write`, `GetFormats`, `HasCustom`, `Clear` and `Changed`) is no longer a preview
 - The npm packages moved to the `@mythetech` scope: `@mythetech/hermes-bridge`, `@mythetech/hermes-react` and `@mythetech/hermes-svelte`. Nothing was published under `@hermes`
-- CI builds the npm packages and the web samples on every PR, and fails when a build writes into the sources
+- CI builds the npm packages and the web samples on every PR, fails when a build writes into the sources, and dry-runs the npm publish. The npm packages publish through npm trusted publishing after the NuGet packages, with provenance, and the "Publish npm Packages" workflow reruns that step on its own
 
 ### Fixed
 
 - `Hermes.Web`: static files whose names need URL escaping, such as a space or a non-ASCII character, are served. They used to answer 404
 - `Hermes.Web`: a request can no longer reach a sibling directory whose name starts with the static root's name, such as `dist-private` next to `dist`
+- Linux: a custom scheme or request handler that returns a null stream answers 404, as on macOS and Windows. It used to answer an empty 200, and so did a handler that threw. An empty stream is an empty 200 on macOS and Linux, and a handler that throws is logged
+- Windows: in smoke mode, a custom scheme or request handler that returns a stream that cannot seek gets its response. Logging the request read the stream's length, which threw and left the request unanswered
+- `@mythetech/hermes-react`: `useInvoke` sets `error` when its call on mount fails; it used to leave it null. `useInvoke(method, { immediate: false })` skips that call, for methods that take arguments
+- `Mythetech.Hermes.Testing`: `WindowBackendRecording` records calls from several threads at once without losing them or leaving null entries
+
+## [1.4.8] - 2026-11-22
+
+### Changed
+
+- Windows: a handler registered for `http` or `https` only sees requests for `localhost` on the default port. It used to see every `http` request the WebView made, so an iframe on a loopback server got a 404 for its own page
+- Windows: responses the app serves, `MapRequestHandler` routes included, carry `Access-Control-Allow-Origin` with the app's own origin (`http://localhost`) instead of `*`, so a page from another origin cannot read them
+- Linux and Windows: a second instance built on 1.4.8 cannot forward its arguments to a running first instance built on an earlier version, because the pipe names differ. `NotifyFirstInstance` returns false after its 5 second timeout; the lock itself still holds
+
+### Fixed
+
+- Only the top frame of a window can reach the host. A cross-origin iframe could post messages into Blazor and zoom or drag the window; it can no longer send web messages, start a window drag or report a drop. See [Frames](SECURITY.md#frames)
+  - macOS: script messages from every frame but the main frame are ignored
+  - Linux: the bridge is injected into the top frame only and prefixes each message with a random token created per window. Messages without it are dropped
+  - Windows: a message whose sender does not have the top-level document's origin is dropped, and the bridge script runs in the top frame only
+- macOS: `Invoke` and `BeginInvoke` from another thread could use the native window while it was being released on the UI thread
+- macOS and Linux: an `Invoke` from another thread after the message loop had ended waited forever. It now throws `ObjectDisposedException` once the window is disposed
+- Work that keeps queueing more work, such as a `Task.Yield` loop, no longer keeps the window from painting or handling input until it ends
+- Linux: `Load` and `LoadHtml` called before the window exists, and the `ShowWithLoadingState` page, are shown. The window used to stay blank
+- Linux and Windows: two users running the same single-instance app no longer collide on the pipe that forwards arguments, and another user cannot connect to it
+- Windows: a later instance's arguments are no longer dropped while the first instance's thread pool is busy
 
 ## [1.4.7] - 2026-11-12
 

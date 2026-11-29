@@ -58,6 +58,12 @@ jobs:
         working-directory: samples/SvelteHelloWorld/frontend
         run: npm run check
 
+      # Runs the release's publish script on the release's npm without publishing, so a release is never its first run.
+      - name: Dry Run npm Publish
+        run: |
+          npm install -g npm@11.21.2
+          ./.github/scripts/publish-npm.sh "0.0.0-ci.${{ github.run_number }}" --dry-run
+
       # A frontend build that writes into the sources (tsc emitting next to the .ts files) is how
       # stale transpiled files ended up committed.
       - name: Verify Builds Leave the Sources Untouched

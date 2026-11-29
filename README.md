@@ -24,6 +24,8 @@ Designed for .NET 10 and modern development workflows, Hermes prioritizes AOT co
 - **AOT Compatible**,Designed for Native AOT from day one using `LibraryImport` instead of `DllImport`
 - **Blazor Integration** First-class support for Blazor applications via `Hermes.Blazor`
 - **Blazor Hot Reload** Zero-config CSS and component hot reload via `dotnet watch`, no setup required
+- **JavaScript and TypeScript Frontends** React, Svelte or plain TypeScript apps via `Hermes.Web`, with a typed bridge to .NET and Vite dev server support
+- **Global Hotkeys, Drag and Drop, Rich Clipboard** System-wide shortcuts, drops in and drags out with real file paths, and clipboard formats beyond text
 - **Cross-Platform** Single codebase targeting Windows, macOS, and Linux
 - **Minimal Dependencies** Pure C# on Windows; thin native layers only where required
 
@@ -167,10 +169,16 @@ For detailed technical information, see [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ## Packages
 
-| Package                                                                           | Description        |
-| --------------------------------------------------------------------------------- | ------------------ |
-| [Mythetech.Hermes](https://www.nuget.org/packages/Mythetech.Hermes)               | Core framework     |
-| [Mythetech.Hermes.Blazor](https://www.nuget.org/packages/Mythetech.Hermes.Blazor) | Blazor integration |
+| Package                                                                                 | Description                                   |
+| --------------------------------------------------------------------------------------- | --------------------------------------------- |
+| [Mythetech.Hermes](https://www.nuget.org/packages/Mythetech.Hermes)                     | Core framework                                |
+| [Mythetech.Hermes.Blazor](https://www.nuget.org/packages/Mythetech.Hermes.Blazor)       | Blazor integration                            |
+| [Mythetech.Hermes.Web](https://www.nuget.org/packages/Mythetech.Hermes.Web)             | JavaScript and TypeScript frontends           |
+| [Mythetech.Hermes.Hosting](https://www.nuget.org/packages/Mythetech.Hermes.Hosting)     | Generic host and smoke mode, shared by both   |
+| [Mythetech.Hermes.Testing](https://www.nuget.org/packages/Mythetech.Hermes.Testing)     | Test backends and assertions                  |
+| [@mythetech/hermes-bridge](https://www.npmjs.com/package/@mythetech/hermes-bridge)      | TypeScript bridge for `Hermes.Web` apps       |
+| [@mythetech/hermes-react](https://www.npmjs.com/package/@mythetech/hermes-react)        | React hook for the bridge                     |
+| [@mythetech/hermes-svelte](https://www.npmjs.com/package/@mythetech/hermes-svelte)      | Svelte stores for the bridge                  |
 
 ## Documentation
 

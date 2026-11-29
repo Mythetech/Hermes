@@ -1,6 +1,6 @@
 {
   "name": "@mythetech/hermes-react",
-  "version": "1.0.0-preview.1",
+  "version": "1.5.0",
   "description": "React hooks for Hermes desktop framework - useInvoke for C# interop",
   "type": "module",
   "main": "./dist/cjs/index.js",
@@ -21,7 +21,7 @@
     "clean": "rm -rf dist"
   },
   "peerDependencies": {
-    "@mythetech/hermes-bridge": ">=1.0.0-preview.1",
+    "@mythetech/hermes-bridge": "^1.5.0",
     "react": "^18.0.0 || ^19.0.0"
   },
   "devDependencies": {
@@ -33,7 +33,7 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "https://github.com/Mythetech/Hermes.git",
+    "url": "git+https://github.com/Mythetech/Hermes.git",
     "directory": "packages/hermes-react"
   },
   "keywords": [

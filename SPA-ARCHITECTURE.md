@@ -448,7 +448,7 @@ packages/hermes-<framework>/
 {
   "name": "@mythetech/hermes-<framework>",
   "peerDependencies": {
-    "@mythetech/hermes-bridge": ">=1.0.0-preview.1",
+    "@mythetech/hermes-bridge": "^1.5.0",
     "<framework>": "^X.0.0"
   }
 }
