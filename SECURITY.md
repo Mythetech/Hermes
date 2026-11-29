@@ -119,6 +119,14 @@ That makes a cross-origin iframe a safe place for untrusted content, such as a p
 
 **Guidance:** keep the top frame on your app's origin. Hermes doesn't yet stop the top frame navigating to another site, for example when someone clicks an external link, so open external links with `Opener.OpenUrl` instead of navigating the window.
 
+### Dev Server (Hermes.Web)
+
+`UseFrontend(devServer: "http://localhost:5173")` loads the dev server only when the app runs in the Development environment and something answers at that address. Otherwise the window serves the built frontend from `wwwroot`.
+
+The environment is read when the app starts, from `--environment` and then `DOTNET_ENVIRONMENT`, so it is not fixed by the build. A published app runs as Development on a machine where `DOTNET_ENVIRONMENT=Development` is set for every process. It then loads whatever answers on the dev server's port, such as another project's dev server or a process another user started, and that page holds the bridge to the app's handlers.
+
+**Guidance:** set `DOTNET_ENVIRONMENT=Development` in a launch profile or in the shell you develop in, not machine-wide on machines that run published apps. A launcher that must never load a dev server can pass `--environment Production`, which wins over the variable when the app passes its arguments to `HermesWebAppBuilder.CreateDefault(args)`.
+
 ### WebMessage Size
 
 Individual WebMessage size is not limited by the framework. Applications should validate and limit message sizes in their Blazor components to prevent memory exhaustion.
