@@ -5,7 +5,7 @@ import './GreetCard.css';
 
 function GreetCard() {
   const [name, setName] = useState('World');
-  const { data, loading, error, invoke } = useInvoke<string>('greet');
+  const { data, loading, error, invoke } = useInvoke<string>('greet', { immediate: false });
 
   const handleGreet = async () => {
     try {
