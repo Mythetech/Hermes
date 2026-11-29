@@ -810,7 +810,7 @@ internal sealed class WindowsWindowBackend : IHermesWindowBackend
                 {
                     // Use Content-Type from handler if provided, otherwise fall back to extension-based detection
                     var contentType = handlerContentType ?? GetContentType(uri.AbsolutePath);
-                    if (isSmokeTest) Console.WriteLine($"RESOURCE_RESPONSE:200,{contentType},{stream.Length}bytes");
+                    if (isSmokeTest) Console.WriteLine($"RESOURCE_RESPONSE:200,{contentType},{(stream.CanSeek ? $"{stream.Length}bytes" : "stream")}");
                     var headers = $"Content-Type: {contentType}\r\n" +
                                   $"{allowOrigin}\r\n" +
                                   "Access-Control-Allow-Methods: GET, POST, PUT, DELETE, OPTIONS\r\n" +
