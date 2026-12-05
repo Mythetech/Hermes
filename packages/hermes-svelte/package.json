@@ -1,6 +1,6 @@
 {
   "name": "@mythetech/hermes-svelte",
-  "version": "1.5.0",
+  "version": "1.5.1",
   "description": "Svelte reactive stores for Hermes desktop framework bridge",
   "type": "module",
   "main": "./src/index.ts",
