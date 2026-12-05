@@ -1,6 +1,6 @@
 {
   "name": "@mythetech/hermes-bridge",
-  "version": "1.5.0",
+  "version": "1.5.1",
   "description": "TypeScript bridge for Hermes desktop framework - C# ↔ JS interop",
   "type": "module",
   "main": "./dist/cjs/index.js",
