@@ -5,8 +5,8 @@ using Hermes.Blazor.DevServer;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Hosting.Internal;
 using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Options;
 using Xunit;
 
 namespace Hermes.Tests;
@@ -70,14 +70,35 @@ public sealed class DevServerLoggingTests : IDisposable
     }
 
     /// <summary>
-    /// The dev server's console lifetime would announce its own environment and content root as the app's.
+    /// A console lifetime would swallow Ctrl+C and announce the dev server's environment and content root as the app's.
     /// </summary>
     [Fact]
-    public async Task DevServer_LeavesTheHostingStatusMessagesToTheApp()
+    public async Task DevServer_LeavesSignalsAndHostingStatusMessagesToTheApp()
     {
         await using var server = await HermesDevServer.StartAsync("index.html", _wwwroot.FullName);
 
-        Assert.True(server.Services.GetRequiredService<IOptions<ConsoleLifetimeOptions>>().Value.SuppressStatusMessages);
+        Assert.IsNotType<ConsoleLifetime>(server.Services.GetRequiredService<IHostLifetime>());
+    }
+
+    /// <summary>
+    /// Kestrel's "Now listening on" names the dev server's port, which reads as the app's, whatever the app's levels say.
+    /// </summary>
+    [Fact]
+    public async Task DevServer_DoesNotLogItsOwnListeningAddress()
+    {
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Logging:LogLevel:Microsoft.Hosting.Lifetime"] = "Information",
+                ["Logging:Console:LogLevel:Microsoft.Hosting.Lifetime"] = "Information",
+            })
+            .Build();
+
+        await using var server = await HermesDevServer.StartAsync("index.html", _wwwroot.FullName, logging: configuration.GetSection("Logging"));
+        var loggers = server.Services.GetRequiredService<ILoggerFactory>();
+
+        Assert.False(loggers.CreateLogger("Microsoft.Hosting.Lifetime").IsEnabled(LogLevel.Critical));
+        Assert.True(loggers.CreateLogger("Microsoft.Hosting.Other").IsEnabled(LogLevel.Information));
     }
 
     private static int FreePort()

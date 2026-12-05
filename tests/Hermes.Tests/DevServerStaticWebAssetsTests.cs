@@ -3,7 +3,9 @@ using System.Net;
 using System.Net.Sockets;
 using System.Text;
 using System.Text.Json.Nodes;
+using Hermes.Blazor;
 using Hermes.Blazor.DevServer;
+using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
 namespace Hermes.Tests;
@@ -146,19 +148,40 @@ public sealed class DevServerStaticWebAssetsTests : IDisposable
     [InlineData("127.0.0.1.evil.example:{port}", 400)]
     [InlineData("127.0.0.1:{port}", 200)]
     [InlineData("localhost:{port}", 200)]
+    [InlineData("LOCALHOST:{port}", 200)]
     [InlineData("[::1]:{port}", 200)]
     public async Task DevServer_AnswersOnlyRequestsAddressedToALoopbackName(string host, int expected)
     {
         var manifest = WriteFixture();
+        var handlers = new HermesRequestHandlers();
+        handlers.Map("/media", _ => _ => (new MemoryStream("media"u8.ToArray()), "text/plain"));
+        using var services = new ServiceCollection().BuildServiceProvider();
+        handlers.Attach(services);
 
-        await using var server = await HermesDevServer.StartAsync("index.html", MissingWwwroot(), manifestPath: manifest);
+        await using var server = await HermesDevServer.StartAsync("index.html", MissingWwwroot(), handlers, manifestPath: manifest);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
         var address = new Uri(server.BaseUrl);
         var hostHeader = host.Replace("{port}", address.Port.ToString(System.Globalization.CultureInfo.InvariantCulture));
-        var (page, _) = await RawGetAsync(address, "/", hostHeader);
-        var (asset, _) = await RawGetAsync(address, "/_content/Lib/lib.css", hostHeader);
+        var page = await RawStatusAsync(address, "/", hostHeader, timeout.Token);
+        var asset = await RawStatusAsync(address, "/_content/Lib/lib.css", hostHeader, timeout.Token);
+        var handler = await RawStatusAsync(address, "/media/clip.txt", hostHeader, timeout.Token);
+
+        // The stream sends nothing until the first reload, so keep rewriting a stylesheet until it answers
+        var stream = RawStatusAsync(address, "/_hermes/css-reload", hostHeader, timeout.Token);
+        var rewrite = 0;
+        while (!stream.IsCompleted)
+        {
+            Write(Path.Combine(AppWwwroot, "css", "app.css"), $"rewrite {++rewrite}");
+            await Task.WhenAny(stream, Task.Delay(250, timeout.Token));
+            timeout.Token.ThrowIfCancellationRequested();
+        }
+
+        var reloadStream = await stream;
 
         Assert.Equal(expected, page);
         Assert.Equal(expected, asset);
+        Assert.Equal(expected, handler);
+        Assert.Equal(expected, reloadStream);
     }
 
     /// <summary>
@@ -422,6 +445,22 @@ public sealed class DevServerStaticWebAssetsTests : IDisposable
     /// <summary>
     /// Sends the request target as written, since HttpClient would resolve its dot segments before sending.
     /// </summary>
+    /// <summary>
+    /// Sends a GET with the given Host header and reads only the status line, since the reload stream never ends.
+    /// </summary>
+    private static async Task<int> RawStatusAsync(Uri server, string target, string host, CancellationToken cancellationToken)
+    {
+        using var client = new TcpClient();
+        await client.ConnectAsync(server.Host, server.Port, cancellationToken);
+        await using var stream = client.GetStream();
+
+        await stream.WriteAsync(Encoding.ASCII.GetBytes($"GET {target} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n"), cancellationToken);
+
+        using var reader = new StreamReader(stream, Encoding.ASCII);
+        var statusLine = await reader.ReadLineAsync(cancellationToken) ?? throw new InvalidOperationException("The server closed the connection without answering.");
+        return int.Parse(statusLine.Split(' ', 3)[1], System.Globalization.CultureInfo.InvariantCulture);
+    }
+
     private static async Task<(int Status, string Body)> RawGetAsync(Uri server, string target, string? host = null)
     {
         using var client = new TcpClient();

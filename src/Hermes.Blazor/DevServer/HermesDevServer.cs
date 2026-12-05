@@ -9,6 +9,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Console;
 
 namespace Hermes.Blazor.DevServer;
 
@@ -98,10 +99,13 @@ internal sealed class HermesDevServer : IAsyncDisposable
             options.AllowedHosts = ["127.0.0.1", "localhost", "[::1]"];
             options.AllowEmptyHosts = false;
         });
-        // The app reports its own environment and content root; the dev server's would read as the app's.
-        builder.Services.Configure<ConsoleLifetimeOptions>(options => options.SuppressStatusMessages = true);
+        // A console lifetime would swallow Ctrl+C, though stopping the dev server ends nothing, and print its status lines as the app's.
+        builder.Services.AddSingleton<IHostLifetime, AppOwnedLifetime>();
         if (logging is not null)
             builder.Logging.AddConfiguration(logging);
+        // Kestrel's "Now listening on" names the dev server's port, which reads as the app's.
+        builder.Logging.AddFilter("Microsoft.Hosting.Lifetime", LogLevel.None);
+        builder.Logging.AddFilter<ConsoleLoggerProvider>("Microsoft.Hosting.Lifetime", LogLevel.None);
         builder.Logging.AddSimpleConsole();
 
         var app = builder.Build();
@@ -301,6 +305,7 @@ internal sealed class HermesDevServer : IAsyncDisposable
             var versionParameter = /([?&])v=\d+(&|$)/;
             var pending;
             var pendingLoads = new WeakMap();
+            var origin = location.origin + '/';
 
             function bust(href, version) {
                 var stripped = href.replace(versionParameter, function(match, lead, tail) { return tail === '&' ? lead : ''; }).replace(/[?&]$/, '');
@@ -323,11 +328,11 @@ internal sealed class HermesDevServer : IAsyncDisposable
                 }
             }
 
-            // The link keeps its element, which Blazor may have rendered and still tracks
+            // The link keeps its element, which Blazor may have rendered and still tracks. Only the dev server's own files can change.
             function refresh() {
                 var version = Date.now();
                 document.querySelectorAll('link[rel="stylesheet"]').forEach(function(link) {
-                    if (link.disabled) return;
+                    if (link.disabled || link.href.indexOf(origin) !== 0) return;
                     var previous = pendingLoads.get(link);
                     if (previous) link.removeEventListener('load', previous);
                     var oldSheet = link.sheet;
@@ -343,7 +348,9 @@ internal sealed class HermesDevServer : IAsyncDisposable
                     link.addEventListener('load', onLoad);
                     link.href = bust(link.href, version);
                 });
-                Array.prototype.forEach.call(document.styleSheets, function(sheet) { replaceBundleImports(sheet, version); });
+                Array.prototype.forEach.call(document.styleSheets, function(sheet) {
+                    if (!sheet.ownerNode || !pendingLoads.has(sheet.ownerNode)) replaceBundleImports(sheet, version);
+                });
             }
 
             var es = new EventSource('/_hermes/css-reload');
@@ -354,6 +361,16 @@ internal sealed class HermesDevServer : IAsyncDisposable
         })();
         </script>
         """;
+
+    /// <summary>
+    /// The app owns the process and disposes the dev server, so this lifetime handles no signals and prints nothing.
+    /// </summary>
+    private sealed class AppOwnedLifetime : IHostLifetime
+    {
+        public Task WaitForStartAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+        public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+    }
 
     public async ValueTask DisposeAsync()
     {
