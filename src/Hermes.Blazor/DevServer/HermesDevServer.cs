@@ -1,28 +1,29 @@
 // Copyright (c) Mythetech. Licensed under the MIT License.
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Hosting.StaticWebAssets;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Extensions;
 using Microsoft.AspNetCore.StaticFiles;
-using Microsoft.Extensions.FileProviders;
 
 namespace Hermes.Blazor.DevServer;
 
 /// <summary>
 /// Internal Kestrel-based dev server for Blazor hot reload support.
-/// Serves static files (HTML, CSS, JS) over HTTP so the webview can load them
+/// Serves the app's static web assets over HTTP so the webview can load them
 /// with no-cache headers, enabling CSS hot reload. Rendering and interactivity
 /// are handled by the WebViewManager through the native bridge (blazor.webview.js),
-/// not by Blazor Server — this is purely a static file server with an SSE endpoint.
+/// not by Blazor Server: this is purely a static file server with an SSE endpoint.
 /// </summary>
 internal sealed class HermesDevServer : IAsyncDisposable
 {
     private readonly WebApplication _app;
-    private readonly FileSystemWatcher? _cssWatcher;
+    private readonly IReadOnlyList<FileSystemWatcher> _cssWatchers;
 
-    private HermesDevServer(WebApplication app, FileSystemWatcher? cssWatcher)
+    private HermesDevServer(WebApplication app, IReadOnlyList<FileSystemWatcher> cssWatchers)
     {
         _app = app;
-        _cssWatcher = cssWatcher;
+        _cssWatchers = cssWatchers;
     }
 
     /// <summary>
@@ -33,11 +34,18 @@ internal sealed class HermesDevServer : IAsyncDisposable
     /// <summary>
     /// Creates and starts the internal dev server.
     /// </summary>
+    /// <param name="hostPage">The host page's path in the web root.</param>
+    /// <param name="wwwrootPath">The build output's wwwroot, served for any path the manifest does not map.</param>
+    /// <param name="requestHandlers">Handlers for the paths the app mapped with <c>MapRequestHandler</c>.</param>
+    /// <param name="manifestPath">The static web assets runtime manifest to serve; the app's own when null.</param>
     internal static async Task<HermesDevServer> StartAsync(
         string hostPage,
         string wwwrootPath,
-        HermesRequestHandlers? requestHandlers = null)
+        HermesRequestHandlers? requestHandlers = null,
+        string? manifestPath = null)
     {
+        manifestPath ??= DevServerManifest.Find();
+
         const int MaxRetries = 3;
         Exception? lastException = null;
 
@@ -45,7 +53,7 @@ internal sealed class HermesDevServer : IAsyncDisposable
         {
             try
             {
-                return await TryStartAsync(hostPage, wwwrootPath, requestHandlers);
+                return await TryStartAsync(hostPage, wwwrootPath, requestHandlers, manifestPath);
             }
             catch (Exception ex) when (ex is System.Net.Sockets.SocketException or IOException)
             {
@@ -62,18 +70,27 @@ internal sealed class HermesDevServer : IAsyncDisposable
     private static async Task<HermesDevServer> TryStartAsync(
         string hostPage,
         string wwwrootPath,
-        HermesRequestHandlers? requestHandlers)
+        HermesRequestHandlers? requestHandlers,
+        string? manifestPath)
     {
-        // Resolve the source wwwroot directory from the static web assets manifest.
-        // dotnet watch serves static files from source directories, not the build
-        // output. The manifest's ContentRoots[0] is the project's source wwwroot.
-        // We use it for both static file serving and the CSS file watcher so edits
-        // to the source files are detected and served immediately.
-        var sourceWwwroot = ResolveSourceWwwroot(wwwrootPath);
+        var stylesheetRoots = StylesheetRoots(wwwrootPath, manifestPath).ToList();
 
-        var builder = WebApplication.CreateSlimBuilder();
-        builder.Environment.WebRootPath = sourceWwwroot;
+        // The web root is fixed when the builder is created, and ASP.NET Core creates a missing one, so it is
+        // given only when it exists; the content root keeps the working directory's wwwroot out of it.
+        var builder = WebApplication.CreateSlimBuilder(new WebApplicationOptions
+        {
+            ContentRootPath = AppContext.BaseDirectory,
+            WebRootPath = Directory.Exists(wwwrootPath) ? wwwrootPath : null,
+        });
 
+        // ASP.NET Core's own loader puts every asset the runtime manifest maps in front of the web root.
+        if (manifestPath is not null)
+        {
+            builder.Configuration[WebHostDefaults.StaticWebAssetsKey] = manifestPath;
+            StaticWebAssetsLoader.UseStaticWebAssets(builder.Environment, builder.Configuration);
+        }
+
+        var webRoot = builder.Environment.WebRootFileProvider;
         var app = builder.Build();
         app.Urls.Add("http://127.0.0.1:0");
 
@@ -86,16 +103,21 @@ internal sealed class HermesDevServer : IAsyncDisposable
         // CSS hot reload script. WebViewManager navigates to /{hostPage} (e.g.,
         // /index.html), which UseStaticFiles would serve directly from disk
         // without the script injection.
-        var hostPagePath = Path.Combine(sourceWwwroot, hostPage);
         app.Use(async (context, next) =>
         {
             var path = context.Request.Path.Value?.TrimStart('/') ?? "";
             if (path.Equals(hostPage, StringComparison.OrdinalIgnoreCase)
                 || path == string.Empty)
             {
-                if (File.Exists(hostPagePath))
+                var hostPageFile = webRoot.GetFileInfo(hostPage);
+                if (hostPageFile.Exists && !hostPageFile.IsDirectory)
                 {
-                    var html = await File.ReadAllTextAsync(hostPagePath);
+                    string html;
+                    using (var reader = new StreamReader(hostPageFile.CreateReadStream()))
+                    {
+                        html = await reader.ReadToEndAsync(context.RequestAborted);
+                    }
+
                     html = html.Replace("</body>", CssHotReloadScriptTag + "\n</body>", StringComparison.OrdinalIgnoreCase);
 
                     context.Response.ContentType = "text/html";
@@ -134,31 +156,14 @@ internal sealed class HermesDevServer : IAsyncDisposable
             });
         }
 
-        // Serve static files from the source wwwroot with no-cache headers
         app.UseStaticFiles(new StaticFileOptions
         {
+            FileProvider = webRoot,
             OnPrepareResponse = ctx =>
             {
                 ctx.Context.Response.Headers.CacheControl = "no-cache, no-store, must-revalidate";
             }
         });
-
-        // Serve _framework/ files (blazor.webview.js, blazor.modules.json) from the
-        // static web assets manifest. These live in NuGet package directories, not
-        // wwwroot. Parse the build-time manifest to find the physical path.
-        var frameworkAssetsPath = FindFrameworkAssetsPath();
-        if (frameworkAssetsPath is not null)
-        {
-            app.UseStaticFiles(new StaticFileOptions
-            {
-                FileProvider = new PhysicalFileProvider(frameworkAssetsPath),
-                RequestPath = "/_framework",
-                OnPrepareResponse = ctx =>
-                {
-                    ctx.Context.Response.Headers.CacheControl = "no-cache, no-store, must-revalidate";
-                }
-            });
-        }
 
         // SSE endpoint for CSS hot reload notifications
         app.MapGet("/_hermes/css-reload", async (HttpContext ctx) =>
@@ -191,40 +196,47 @@ internal sealed class HermesDevServer : IAsyncDisposable
         var address = app.Urls.FirstOrDefault()
             ?? throw new InvalidOperationException("Dev server did not bind to any address.");
 
-        // Watch the source wwwroot for CSS changes and notify SSE clients
-        FileSystemWatcher? watcher = null;
-        if (Directory.Exists(sourceWwwroot))
+        void OnCssChanged(object sender, FileSystemEventArgs e)
         {
-            watcher = new FileSystemWatcher(sourceWwwroot)
+            Interlocked.Increment(ref cssVersion);
+            List<TaskCompletionSource<bool>> clients;
+            lock (sseLock)
+            {
+                clients = new List<TaskCompletionSource<bool>>(sseClients);
+                sseClients.Clear();
+            }
+            foreach (var tcs in clients)
+            {
+                tcs.TrySetResult(true);
+            }
+        }
+
+        // Watch every folder a stylesheet is served from, so a rebuilt scoped CSS bundle reloads the page too
+        var watchers = new List<FileSystemWatcher>();
+        foreach (var root in stylesheetRoots)
+        {
+            var watcher = new FileSystemWatcher(root, "*.css")
             {
                 IncludeSubdirectories = true,
                 NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.FileName,
-                EnableRaisingEvents = true
             };
-
-            void OnCssChanged(object sender, FileSystemEventArgs e)
-            {
-                if (!e.FullPath.EndsWith(".css", StringComparison.OrdinalIgnoreCase)) return;
-
-                Interlocked.Increment(ref cssVersion);
-                List<TaskCompletionSource<bool>> clients;
-                lock (sseLock)
-                {
-                    clients = new List<TaskCompletionSource<bool>>(sseClients);
-                    sseClients.Clear();
-                }
-                foreach (var tcs in clients)
-                {
-                    tcs.TrySetResult(true);
-                }
-            }
-
             watcher.Changed += OnCssChanged;
             watcher.Created += OnCssChanged;
-            watcher.Renamed += (s, e) => OnCssChanged(s, e);
+            watcher.Renamed += OnCssChanged;
+
+            try
+            {
+                watcher.EnableRaisingEvents = true;
+                watchers.Add(watcher);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                watcher.Dispose();
+                Console.WriteLine($"[Hermes] Warning: CSS changes in {root} will not reload the page ({ex.GetType().Name}).");
+            }
         }
 
-        var server = new HermesDevServer(app, watcher)
+        var server = new HermesDevServer(app, watchers)
         {
             BaseUrl = address
         };
@@ -236,94 +248,16 @@ internal sealed class HermesDevServer : IAsyncDisposable
     }
 
     /// <summary>
-    /// Resolves the source wwwroot directory from the static web assets manifest.
-    /// The build output wwwroot is a snapshot; dotnet watch serves from source
-    /// directories listed in the manifest. Falls back to the build output path.
+    /// The folders whose stylesheets the page can load: the manifest's stylesheet roots and the build output's wwwroot.
     /// </summary>
-    private static string ResolveSourceWwwroot(string buildOutputWwwroot)
+    private static IEnumerable<string> StylesheetRoots(string wwwrootPath, string? manifestPath)
     {
-        var entryName = System.Reflection.Assembly.GetEntryAssembly()?.GetName().Name;
-        if (entryName is null) return buildOutputWwwroot;
+        var roots = manifestPath is null ? [] : DevServerManifest.StylesheetRoots(manifestPath);
+        if (!Directory.Exists(wwwrootPath))
+            return roots;
 
-        var manifestPath = Path.Combine(
-            AppDomain.CurrentDomain.BaseDirectory,
-            $"{entryName}.staticwebassets.runtime.json");
-
-        if (!File.Exists(manifestPath)) return buildOutputWwwroot;
-
-        try
-        {
-            using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllText(manifestPath));
-            var contentRoots = doc.RootElement.GetProperty("ContentRoots")
-                .EnumerateArray()
-                .Select(e => e.GetString()!)
-                .ToArray();
-
-            // ContentRoots[0] is the project's source wwwroot directory
-            if (contentRoots.Length > 0 && Directory.Exists(contentRoots[0]))
-            {
-                return contentRoots[0].TrimEnd('/');
-            }
-        }
-        catch (Exception ex)
-        {
-            Console.WriteLine($"[Hermes] Warning: Failed to resolve source wwwroot: {ex.Message}");
-        }
-
-        return buildOutputWwwroot;
-    }
-
-    /// <summary>
-    /// Parses the static web assets manifest to find the physical directory that
-    /// serves _framework/ files (blazor.webview.js). The manifest maps virtual paths
-    /// to content roots — _framework children point to the WebView NuGet package.
-    /// </summary>
-    private static string? FindFrameworkAssetsPath()
-    {
-        var entryName = System.Reflection.Assembly.GetEntryAssembly()?.GetName().Name;
-        if (entryName is null) return null;
-
-        var manifestPath = Path.Combine(
-            AppDomain.CurrentDomain.BaseDirectory,
-            $"{entryName}.staticwebassets.runtime.json");
-
-        if (!File.Exists(manifestPath)) return null;
-
-        try
-        {
-            using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllText(manifestPath));
-            var contentRoots = doc.RootElement.GetProperty("ContentRoots")
-                .EnumerateArray()
-                .Select(e => e.GetString()!)
-                .ToArray();
-
-            // Find the _framework node and get its first child's content root
-            var root = doc.RootElement.GetProperty("Root");
-            if (root.TryGetProperty("Children", out var children)
-                && children.TryGetProperty("_framework", out var framework)
-                && framework.TryGetProperty("Children", out var fwChildren))
-            {
-                // Get the content root index from any child asset
-                foreach (var child in fwChildren.EnumerateObject())
-                {
-                    if (child.Value.TryGetProperty("Asset", out var asset)
-                        && asset.TryGetProperty("ContentRootIndex", out var indexEl))
-                    {
-                        var idx = indexEl.GetInt32();
-                        if (idx >= 0 && idx < contentRoots.Length && Directory.Exists(contentRoots[idx]))
-                        {
-                            return contentRoots[idx];
-                        }
-                    }
-                }
-            }
-        }
-        catch (Exception ex)
-        {
-            Console.WriteLine($"[Hermes] Warning: Failed to parse static web assets manifest: {ex.Message}");
-        }
-
-        return null;
+        var fallback = Path.TrimEndingDirectorySeparator(Path.GetFullPath(wwwrootPath));
+        return roots.Contains(fallback) ? roots : roots.Append(fallback);
     }
 
     /// <summary>
@@ -349,7 +283,8 @@ internal sealed class HermesDevServer : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         Console.WriteLine("[Hermes] Dev server stopped.");
-        _cssWatcher?.Dispose();
+        foreach (var watcher in _cssWatchers)
+            watcher.Dispose();
         await _app.StopAsync();
         await _app.DisposeAsync();
     }

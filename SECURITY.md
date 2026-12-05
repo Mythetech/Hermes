@@ -133,6 +133,8 @@ Individual WebMessage size is not limited by the framework. Applications should 
 
 Static web assets are resolved from a compile-time manifest. The manifest paths are trusted because they're generated at build time, not from user input.
 
+Under `dotnet watch`, the Blazor hot reload server serves the same assets over HTTP on 127.0.0.1 only: what the manifest maps (the app's and referenced libraries' `wwwroot`, scoped CSS bundles and `_framework`), the build output's `wwwroot`, and the paths given to `MapRequestHandler`. Any process on the machine can request them while the app runs.
+
 ### Window State Persistence
 
 Window position and size are stored in plaintext JSON at platform-specific locations:
