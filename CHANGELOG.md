@@ -7,7 +7,9 @@ All notable changes to this project will be documented in this file.
 ### Fixed
 
 - Blazor hot reload: under `dotnet watch`, the dev server serves every asset in the app's static web assets manifest, read by ASP.NET Core's own loader. The scoped CSS bundle (`{App}.styles.css`) and referenced libraries' `_content` used to answer 404 on every SDK, a net11 app stayed at "Loading..." because `_framework/blazor.webview.js` answered 404, and an app whose bundle's name sorted before its other top-level assets, such as one keeping its stylesheet in `wwwroot/css`, got a blank window because `/` answered 404
-- Blazor hot reload: editing a `.razor.css` file reloads the page's stylesheets once the bundle is rebuilt, and so does editing a stylesheet in a referenced library. Only the first content root in the manifest, usually the app's wwwroot, was watched
+- Blazor hot reload: editing a `.razor.css` file, in the app or in a referenced library, updates the page's styles once its bundle is rebuilt, and so does editing a stylesheet in a library's `wwwroot`. Only the first content root in the manifest, usually the app's wwwroot, was watched. A library's scoped CSS reaches the page through an `@import` in the app's bundle whose URL never changes, so the page imports it again under a new URL
+- Blazor hot reload: the several file events one rebuilt bundle raises refresh the page's stylesheets once, after they stop, and a change made while a reload was being sent to the page is no longer lost
+- Blazor hot reload: the dev server always listens on its own port on 127.0.0.1. `Kestrel` endpoints in the app's `appsettings.json` or in environment variables used to move it to another port or address, and `AllowedHosts` could make it refuse the WebView's requests
 - Blazor hot reload: the dev server no longer serves the working directory's `wwwroot`, so the app's own stylesheets are found when `dotnet watch` is started from another folder, such as with `--project`. They used to answer 404 there
 
 ## [1.5.0] - 2026-11-29

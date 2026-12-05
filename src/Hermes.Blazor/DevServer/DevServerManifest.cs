@@ -1,5 +1,10 @@
 // Copyright (c) Mythetech. Licensed under the MIT License.
 using System.Text.Json;
+using System.Text.Json.Nodes;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Hosting.StaticWebAssets;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.FileProviders;
 
 namespace Hermes.Blazor.DevServer;
 
@@ -24,6 +29,40 @@ internal static class DevServerManifest
 
         var path = Path.Combine(AppContext.BaseDirectory, $"{name}.staticwebassets.runtime.json");
         return File.Exists(path) ? path : null;
+    }
+
+    /// <summary>
+    /// The assets the manifest maps, read by ASP.NET Core's own loader, in front of <paramref name="fallback"/>.
+    /// A content root that no longer exists is left out, with the assets and patterns under it.
+    /// </summary>
+    internal static IFileProvider Compose(string manifestPath, IFileProvider fallback)
+    {
+        var manifest = JsonNode.Parse(File.ReadAllText(manifestPath)) as JsonObject
+            ?? throw new JsonException("The static web assets manifest is not a JSON object.");
+        var missing = RemoveMissingContentRoots(manifest);
+
+        string? reduced = null;
+        try
+        {
+            if (missing.Count > 0)
+            {
+                Console.WriteLine($"[Hermes] Warning: the dev server leaves out the static web assets under content roots that no longer exist: {string.Join(", ", missing)}");
+                reduced = Path.GetTempFileName();
+                File.WriteAllText(reduced, manifest.ToJsonString());
+            }
+
+            var environment = new LoaderEnvironment(fallback);
+            var configuration = new ConfigurationBuilder()
+                .AddInMemoryCollection([new(WebHostDefaults.StaticWebAssetsKey, reduced ?? manifestPath)])
+                .Build();
+            StaticWebAssetsLoader.UseStaticWebAssets(environment, configuration);
+            return environment.WebRootFileProvider;
+        }
+        finally
+        {
+            if (reduced is not null)
+                File.Delete(reduced);
+        }
     }
 
     /// <summary>
@@ -95,6 +134,80 @@ internal static class DevServerManifest
         }
     }
 
+    /// <summary>
+    /// Removes the content roots that do not exist and the assets and patterns that point at them, renumbering
+    /// the rest, and returns the removed roots.
+    /// </summary>
+    private static List<string> RemoveMissingContentRoots(JsonObject manifest)
+    {
+        var missing = new List<string>();
+        if (manifest["ContentRoots"] is not JsonArray contentRoots)
+            return missing;
+
+        var moved = new int[contentRoots.Count];
+        var kept = new JsonArray();
+        for (var i = 0; i < contentRoots.Count; i++)
+        {
+            var root = contentRoots[i] is JsonValue value && value.TryGetValue<string>(out var path) ? path : null;
+            if (root is not null && Directory.Exists(root))
+            {
+                moved[i] = kept.Count;
+                kept.Add((JsonNode?)JsonValue.Create(root));
+            }
+            else
+            {
+                moved[i] = -1;
+                missing.Add(root ?? "(not a path)");
+            }
+        }
+
+        if (missing.Count == 0)
+            return missing;
+
+        manifest["ContentRoots"] = kept;
+        if (manifest["Root"] is JsonObject node)
+            MoveContentRoots(node, moved);
+        return missing;
+    }
+
+    private static void MoveContentRoots(JsonObject node, int[] moved)
+    {
+        if (node["Asset"] is JsonObject asset)
+        {
+            var index = MovedIndex(asset, moved);
+            if (index < 0)
+                node["Asset"] = null;
+            else
+                asset["ContentRootIndex"] = index;
+        }
+
+        if (node["Patterns"] is JsonArray patterns)
+        {
+            foreach (var pattern in patterns.ToList())
+            {
+                var index = pattern is JsonObject patternObject ? MovedIndex(patternObject, moved) : -1;
+                if (index < 0)
+                    patterns.Remove(pattern);
+                else
+                    pattern!["ContentRootIndex"] = index;
+            }
+        }
+
+        if (node["Children"] is JsonObject children)
+        {
+            foreach (var child in children)
+            {
+                if (child.Value is JsonObject childNode)
+                    MoveContentRoots(childNode, moved);
+            }
+        }
+    }
+
+    private static int MovedIndex(JsonObject element, int[] moved) =>
+        element["ContentRootIndex"] is JsonValue value && value.TryGetValue<int>(out var index) && index >= 0 && index < moved.Length
+            ? moved[index]
+            : -1;
+
     private static bool TryGetContentRootIndex(JsonElement element, out int index)
     {
         index = -1;
@@ -102,5 +215,23 @@ internal static class DevServerManifest
             && element.TryGetProperty("ContentRootIndex", out var value)
             && value.ValueKind == JsonValueKind.Number
             && value.TryGetInt32(out index);
+    }
+
+    /// <summary>
+    /// The host environment <see cref="StaticWebAssetsLoader"/> needs: it reads the web root's provider and replaces it.
+    /// </summary>
+    private sealed class LoaderEnvironment(IFileProvider webRootFileProvider) : IWebHostEnvironment
+    {
+        public IFileProvider WebRootFileProvider { get; set; } = webRootFileProvider;
+
+        public string WebRootPath { get; set; } = "";
+
+        public string ApplicationName { get; set; } = "";
+
+        public IFileProvider ContentRootFileProvider { get; set; } = new NullFileProvider();
+
+        public string ContentRootPath { get; set; } = AppContext.BaseDirectory;
+
+        public string EnvironmentName { get; set; } = "Development";
     }
 }

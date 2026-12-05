@@ -116,16 +116,18 @@ public sealed class DevServerStaticWebAssetsTests : IDisposable
     }
 
     [Theory]
-    [InlineData("/.env")]
+    [InlineData("/.secret.json")]
     [InlineData("/secret.txt")]
     [InlineData("/../secret.txt")]
     [InlineData("/_content/Lib/..%2F..%2Fsecret.txt")]
+    [InlineData("/_content/Lib/..%5C..%5Csecret.txt")]
     [InlineData("/_content/Lib/%2e%2e/%2e%2e/secret.txt")]
     [InlineData("/staticwebassets.runtime.json")]
+    [InlineData("/Hermes.Tests.deps.json")]
     public async Task DevServer_RefusesFilesTheManifestDoesNotServe(string path)
     {
         var manifest = WriteFixture();
-        Write(Path.Combine(AppWwwroot, ".env"), "SECRET=1");
+        Write(Path.Combine(AppWwwroot, ".secret.json"), """{ "secret": 1 }""");
         Write(Path.Combine(Root, "secret.txt"), "secret");
 
         await using var server = await HermesDevServer.StartAsync("index.html", MissingWwwroot(), manifestPath: manifest);
@@ -133,6 +135,69 @@ public sealed class DevServerStaticWebAssetsTests : IDisposable
 
         Assert.Equal(404, status);
         Assert.DoesNotContain("secret", body, StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// The fixture's first content root is missing, so every other root moves down one place when it is left out.
+    /// </summary>
+    [Fact]
+    public async Task DevServer_ServesTheRestOfTheManifestWhenAContentRootIsMissing()
+    {
+        var manifest = WriteFixture(withMissingRoot: true);
+
+        await using var server = await HermesDevServer.StartAsync("index.html", MissingWwwroot(), manifestPath: manifest);
+        Write(Path.Combine(LibraryWwwroot, "added.css"), "added library stylesheet");
+        using var http = new HttpClient { BaseAddress = new Uri(server.BaseUrl) };
+        using var gone = await http.GetAsync("/_content/Gone/gone.css");
+
+        Assert.Contains("fixture host page", await http.GetStringAsync("/"));
+        Assert.Equal("app scoped bundle", await http.GetStringAsync("/App.styles.css"));
+        Assert.Equal("app stylesheet", await http.GetStringAsync("/css/app.css"));
+        Assert.Equal("webview script", await http.GetStringAsync("/_framework/blazor.webview.js"));
+        Assert.Equal("library scoped bundle", await http.GetStringAsync("/_content/Lib/Lib.abc123.bundle.scp.css"));
+        Assert.Equal("added library stylesheet", await http.GetStringAsync("/_content/Lib/added.css"));
+        Assert.Equal(HttpStatusCode.NotFound, gone.StatusCode);
+    }
+
+    [Fact]
+    public async Task DevServer_ServesTheBuildOutputWwwrootWhenTheManifestCannotBeRead()
+    {
+        var manifest = Path.Combine(Root, "staticwebassets.runtime.json");
+        Write(manifest, "{ \"ContentRoots\": [");
+        var buildOutput = Path.Combine(Root, "bin", "wwwroot");
+        Write(Path.Combine(buildOutput, "index.html"), "<html><body>build output host page</body></html>");
+
+        await using var server = await HermesDevServer.StartAsync("index.html", buildOutput, manifestPath: manifest);
+        using var http = new HttpClient { BaseAddress = new Uri(server.BaseUrl) };
+
+        Assert.Contains("build output host page", await http.GetStringAsync("/"));
+    }
+
+    [Fact]
+    public async Task WatchStylesheets_SkipsARootThatNoLongerExists()
+    {
+        var styles = Path.Combine(Root, "styles");
+        Directory.CreateDirectory(styles);
+        var changed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        var watchers = HermesDevServer.WatchStylesheets([Path.Combine(Root, "gone"), styles], () => changed.TrySetResult());
+        try
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+            var rewrite = 0;
+            while (!changed.Task.IsCompleted)
+            {
+                Write(Path.Combine(styles, "site.css"), $"rewrite {++rewrite}");
+                await Task.WhenAny(changed.Task, Task.Delay(250, timeout.Token));
+            }
+
+            Assert.Single(watchers);
+        }
+        finally
+        {
+            foreach (var watcher in watchers)
+                watcher.Dispose();
+        }
     }
 
     [Theory]
@@ -177,8 +242,10 @@ public sealed class DevServerStaticWebAssetsTests : IDisposable
 
         await using var server = await HermesDevServer.StartAsync("index.html", MissingWwwroot(), manifestPath: manifest);
         using var http = new HttpClient { BaseAddress = new Uri(server.BaseUrl) };
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(3));
 
+        // macOS can deliver the fixture's own stylesheet writes once the watchers start; a stream ignores changes made before it connects
+        await Task.Delay(TimeSpan.FromSeconds(1));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(3));
         var subscribe = http.GetAsync("/_hermes/css-reload", HttpCompletionOption.ResponseHeadersRead, timeout.Token);
         for (var rewrite = 0; rewrite < 8; rewrite++)
         {
@@ -224,7 +291,10 @@ public sealed class DevServerStaticWebAssetsTests : IDisposable
         Assert.Equal(new[] { Normalize(project) }, roots);
     }
 
-    private string WriteFixture()
+    private string MissingRoot => Path.Combine(Root, "Gone", "wwwroot");
+
+    /// <param name="withMissingRoot">Lists a content root that does not exist first, with an asset and a pattern under <c>_content/Gone</c>.</param>
+    private string WriteFixture(bool withMissingRoot = false)
     {
         Write(Path.Combine(AppWwwroot, "index.html"), "<html><body>fixture host page</body></html>");
         Write(Path.Combine(AppWwwroot, "css", "app.css"), "app stylesheet");
@@ -234,36 +304,49 @@ public sealed class DevServerStaticWebAssetsTests : IDisposable
         Write(Path.Combine(LibraryBundle, "Lib.bundle.scp.css"), "library scoped bundle");
         Write(Path.Combine(LibraryWwwroot, "lib.css"), "library stylesheet");
 
+        var shift = withMissingRoot ? 1 : 0;
+        var content = new JsonObject
+        {
+            ["Lib"] = new JsonObject
+            {
+                ["Children"] = new JsonObject
+                {
+                    ["Lib.abc123.bundle.scp.css"] = Asset(shift + 4, "Lib.bundle.scp.css"),
+                    ["lib.css"] = Asset(shift + 5, "lib.css"),
+                },
+                ["Asset"] = null,
+                ["Patterns"] = new JsonArray(Pattern(shift + 5, depth: 2)),
+            },
+        };
+        if (withMissingRoot)
+        {
+            content["Gone"] = new JsonObject
+            {
+                ["Children"] = new JsonObject { ["gone.css"] = Asset(0, "gone.css") },
+                ["Asset"] = null,
+                ["Patterns"] = new JsonArray(Pattern(0, depth: 2)),
+            };
+        }
+
+        string[] roots = [AppBundle, AppWwwroot, PackageBuild, PackageAssets, LibraryBundle, LibraryWwwroot];
         return WriteManifest(
-            [AppBundle, AppWwwroot, PackageBuild, PackageAssets, LibraryBundle, LibraryWwwroot],
+            withMissingRoot ? [MissingRoot, .. roots] : roots,
             new JsonObject
             {
                 ["Children"] = new JsonObject
                 {
-                    ["App.styles.css"] = Asset(0, "App.styles.css"),
-                    ["index.html"] = Asset(1, "index.html"),
-                    ["css"] = Folder(new JsonObject { ["app.css"] = Asset(1, "css/app.css") }),
+                    ["App.styles.css"] = Asset(shift + 0, "App.styles.css"),
+                    ["index.html"] = Asset(shift + 1, "index.html"),
+                    ["css"] = Folder(new JsonObject { ["app.css"] = Asset(shift + 1, "css/app.css") }),
                     ["_framework"] = Folder(new JsonObject
                     {
-                        ["blazor.modules.json"] = Asset(2, "blazor.modules.json"),
-                        ["blazor.webview.js"] = Asset(3, "blazor.webview.js"),
+                        ["blazor.modules.json"] = Asset(shift + 2, "blazor.modules.json"),
+                        ["blazor.webview.js"] = Asset(shift + 3, "blazor.webview.js"),
                     }),
-                    ["_content"] = Folder(new JsonObject
-                    {
-                        ["Lib"] = new JsonObject
-                        {
-                            ["Children"] = new JsonObject
-                            {
-                                ["Lib.abc123.bundle.scp.css"] = Asset(4, "Lib.bundle.scp.css"),
-                                ["lib.css"] = Asset(5, "lib.css"),
-                            },
-                            ["Asset"] = null,
-                            ["Patterns"] = new JsonArray(Pattern(5, depth: 2)),
-                        },
-                    }),
+                    ["_content"] = Folder(content),
                 },
                 ["Asset"] = null,
-                ["Patterns"] = new JsonArray(Pattern(1, depth: 0)),
+                ["Patterns"] = new JsonArray(Pattern(shift + 1, depth: 0)),
             });
     }
 

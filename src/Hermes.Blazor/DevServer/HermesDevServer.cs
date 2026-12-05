@@ -1,10 +1,13 @@
 // Copyright (c) Mythetech. Licensed under the MIT License.
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
-using Microsoft.AspNetCore.Hosting.StaticWebAssets;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Extensions;
 using Microsoft.AspNetCore.StaticFiles;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.FileProviders;
+using Microsoft.Extensions.Logging;
 
 namespace Hermes.Blazor.DevServer;
 
@@ -32,19 +35,26 @@ internal sealed class HermesDevServer : IAsyncDisposable
     internal string BaseUrl { get; private set; } = null!;
 
     /// <summary>
+    /// The dev server's own services.
+    /// </summary>
+    internal IServiceProvider Services => _app.Services;
+
+    /// <summary>
     /// Creates and starts the internal dev server.
     /// </summary>
     /// <param name="hostPage">The host page's path in the web root.</param>
     /// <param name="wwwrootPath">The build output's wwwroot, served for any path the manifest does not map.</param>
     /// <param name="requestHandlers">Handlers for the paths the app mapped with <c>MapRequestHandler</c>.</param>
     /// <param name="manifestPath">The static web assets runtime manifest to serve; the app's own when null.</param>
+    /// <param name="logging">The app's Logging configuration, whose filters the dev server's logs follow.</param>
     internal static async Task<HermesDevServer> StartAsync(
         string hostPage,
         string wwwrootPath,
         HermesRequestHandlers? requestHandlers = null,
-        string? manifestPath = null)
+        string? manifestPath = null,
+        IConfiguration? logging = null)
     {
-        manifestPath ??= DevServerManifest.Find();
+        var (webRoot, stylesheetRoots) = LoadAssets(wwwrootPath, manifestPath ?? DevServerManifest.Find());
 
         const int MaxRetries = 3;
         Exception? lastException = null;
@@ -53,7 +63,7 @@ internal sealed class HermesDevServer : IAsyncDisposable
         {
             try
             {
-                return await TryStartAsync(hostPage, wwwrootPath, requestHandlers, manifestPath);
+                return await TryStartAsync(hostPage, webRoot, stylesheetRoots, requestHandlers, logging);
             }
             catch (Exception ex) when (ex is System.Net.Sockets.SocketException or IOException)
             {
@@ -69,35 +79,26 @@ internal sealed class HermesDevServer : IAsyncDisposable
 
     private static async Task<HermesDevServer> TryStartAsync(
         string hostPage,
-        string wwwrootPath,
+        IFileProvider webRoot,
+        IReadOnlyList<string> stylesheetRoots,
         HermesRequestHandlers? requestHandlers,
-        string? manifestPath)
+        IConfiguration? logging)
     {
-        var stylesheetRoots = StylesheetRoots(wwwrootPath, manifestPath).ToList();
-
-        // The web root is fixed when the builder is created, and ASP.NET Core creates a missing one, so it is
-        // given only when it exists; the content root keeps the working directory's wwwroot out of it.
-        var builder = WebApplication.CreateSlimBuilder(new WebApplicationOptions
+        // An empty builder reads no configuration, so nothing can replace the loopback binding; it is handed only the app's Logging section.
+        var builder = WebApplication.CreateEmptyBuilder(new WebApplicationOptions
         {
             ContentRootPath = AppContext.BaseDirectory,
-            WebRootPath = Directory.Exists(wwwrootPath) ? wwwrootPath : null,
         });
+        builder.WebHost.UseKestrelCore();
+        builder.Services.AddRoutingCore();
+        if (logging is not null)
+            builder.Logging.AddConfiguration(logging);
+        builder.Logging.AddSimpleConsole();
 
-        // ASP.NET Core's own loader puts every asset the runtime manifest maps in front of the web root.
-        if (manifestPath is not null)
-        {
-            builder.Configuration[WebHostDefaults.StaticWebAssetsKey] = manifestPath;
-            StaticWebAssetsLoader.UseStaticWebAssets(builder.Environment, builder.Configuration);
-        }
-
-        var webRoot = builder.Environment.WebRootFileProvider;
         var app = builder.Build();
         app.Urls.Add("http://127.0.0.1:0");
 
-        // Track SSE clients for CSS reload notifications
-        var sseClients = new List<TaskCompletionSource<bool>>();
-        var sseLock = new object();
-        long cssVersion = 0;
+        var cssChanges = new CssChangeSignal();
 
         // Intercept the host page request BEFORE UseStaticFiles to inject the
         // CSS hot reload script. WebViewManager navigates to /{hostPage} (e.g.,
@@ -172,109 +173,165 @@ internal sealed class HermesDevServer : IAsyncDisposable
             ctx.Response.Headers.CacheControl = "no-cache";
             ctx.Response.Headers.Connection = "keep-alive";
 
+            // Each wait starts from the change last sent, so one made while a reload is being written is sent next
+            var sent = cssChanges.Version;
             while (!ctx.RequestAborted.IsCancellationRequested)
             {
-                var tcs = new TaskCompletionSource<bool>();
-                lock (sseLock) { sseClients.Add(tcs); }
-
                 try
                 {
-                    await tcs.Task.WaitAsync(ctx.RequestAborted);
-                    await ctx.Response.WriteAsync($"data: reload\n\n", ctx.RequestAborted);
+                    sent = await cssChanges.WaitForChangeAsync(sent, ctx.RequestAborted);
+                    await ctx.Response.WriteAsync("data: reload\n\n", ctx.RequestAborted);
                     await ctx.Response.Body.FlushAsync(ctx.RequestAborted);
                 }
                 catch (OperationCanceledException) { break; }
-                finally
-                {
-                    lock (sseLock) { sseClients.Remove(tcs); }
-                }
             }
         });
 
-        await app.StartAsync();
-
-        var address = app.Urls.FirstOrDefault()
-            ?? throw new InvalidOperationException("Dev server did not bind to any address.");
-
-        void OnCssChanged(object sender, FileSystemEventArgs e)
+        List<FileSystemWatcher> watchers = [];
+        var started = false;
+        try
         {
-            Interlocked.Increment(ref cssVersion);
-            List<TaskCompletionSource<bool>> clients;
-            lock (sseLock)
-            {
-                clients = new List<TaskCompletionSource<bool>>(sseClients);
-                sseClients.Clear();
-            }
-            foreach (var tcs in clients)
-            {
-                tcs.TrySetResult(true);
-            }
-        }
+            await app.StartAsync();
+            started = true;
 
-        // Watch every folder a stylesheet is served from, so a rebuilt scoped CSS bundle reloads the page too
-        var watchers = new List<FileSystemWatcher>();
-        foreach (var root in stylesheetRoots)
-        {
-            var watcher = new FileSystemWatcher(root, "*.css")
+            var address = app.Urls.FirstOrDefault()
+                ?? throw new InvalidOperationException("Dev server did not bind to any address.");
+
+            // Watch every folder a stylesheet is served from, so a rebuilt scoped CSS bundle reloads the page too
+            watchers = WatchStylesheets(stylesheetRoots, cssChanges.Notify);
+
+            Console.WriteLine($"[Hermes] Dev mode detected (dotnet watch). Starting internal dev server on {address}");
+            Console.WriteLine("[Hermes] Hot reload is active. Edit .razor, .cs, or .css files and changes will apply automatically.");
+
+            return new HermesDevServer(app, watchers)
             {
-                IncludeSubdirectories = true,
-                NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.FileName,
+                BaseUrl = address
             };
-            watcher.Changed += OnCssChanged;
-            watcher.Created += OnCssChanged;
-            watcher.Renamed += OnCssChanged;
+        }
+        catch
+        {
+            foreach (var watcher in watchers)
+                watcher.Dispose();
+            if (started)
+                await app.StopAsync();
+            await app.DisposeAsync();
+            throw;
+        }
+    }
 
+    /// <summary>
+    /// Watches the stylesheets under each root. A root that can't be watched, such as one removed since the
+    /// manifest was read, is skipped with a warning.
+    /// </summary>
+    internal static List<FileSystemWatcher> WatchStylesheets(IEnumerable<string> roots, Action changed)
+    {
+        var watchers = new List<FileSystemWatcher>();
+        foreach (var root in roots)
+        {
+            FileSystemWatcher? watcher = null;
             try
             {
+                watcher = new FileSystemWatcher(root, "*.css")
+                {
+                    IncludeSubdirectories = true,
+                    NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.FileName,
+                };
+                watcher.Changed += OnChanged;
+                watcher.Created += OnChanged;
+                watcher.Renamed += OnChanged;
                 watcher.EnableRaisingEvents = true;
                 watchers.Add(watcher);
             }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            catch (Exception ex) when (ex is ArgumentException or IOException or UnauthorizedAccessException)
             {
-                watcher.Dispose();
+                watcher?.Dispose();
                 Console.WriteLine($"[Hermes] Warning: CSS changes in {root} will not reload the page ({ex.GetType().Name}).");
             }
         }
 
-        var server = new HermesDevServer(app, watchers)
-        {
-            BaseUrl = address
-        };
+        return watchers;
 
-        Console.WriteLine($"[Hermes] Dev mode detected (dotnet watch). Starting internal dev server on {address}");
-        Console.WriteLine("[Hermes] Hot reload is active. Edit .razor, .cs, or .css files and changes will apply automatically.");
-
-        return server;
+        void OnChanged(object sender, FileSystemEventArgs e) => changed();
     }
 
     /// <summary>
-    /// The folders whose stylesheets the page can load: the manifest's stylesheet roots and the build output's wwwroot.
+    /// The files to serve and the folders whose stylesheets to watch: the manifest's assets in front of the build
+    /// output's wwwroot, or that wwwroot alone when the manifest can't be read.
     /// </summary>
-    private static IEnumerable<string> StylesheetRoots(string wwwrootPath, string? manifestPath)
+    private static (IFileProvider WebRoot, IReadOnlyList<string> StylesheetRoots) LoadAssets(string wwwrootPath, string? manifestPath)
     {
-        var roots = manifestPath is null ? [] : DevServerManifest.StylesheetRoots(manifestPath);
-        if (!Directory.Exists(wwwrootPath))
-            return roots;
+        var buildOutput = Directory.Exists(wwwrootPath) ? Path.TrimEndingDirectorySeparator(Path.GetFullPath(wwwrootPath)) : null;
+        IFileProvider buildOutputFiles = buildOutput is null ? new NullFileProvider() : new PhysicalFileProvider(buildOutput);
+        IReadOnlyList<string> buildOutputRoots = buildOutput is null ? [] : [buildOutput];
+        if (manifestPath is null)
+            return (buildOutputFiles, buildOutputRoots);
 
-        var fallback = Path.TrimEndingDirectorySeparator(Path.GetFullPath(wwwrootPath));
-        return roots.Contains(fallback) ? roots : roots.Append(fallback);
+        try
+        {
+            var webRoot = DevServerManifest.Compose(manifestPath, buildOutputFiles);
+            var roots = DevServerManifest.StylesheetRoots(manifestPath);
+            return (webRoot, buildOutput is null || roots.Contains(buildOutput) ? roots : [.. roots, buildOutput]);
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"[Hermes] Warning: the dev server serves only the build output's wwwroot, because the static web assets manifest could not be read ({ex.GetType().Name}: {ex.Message}).");
+            return (buildOutputFiles, buildOutputRoots);
+        }
     }
 
     /// <summary>
-    /// Script tag injected into the host page to enable CSS hot reload via SSE.
-    /// Connects to the /_hermes/css-reload SSE endpoint and cache-busts all
-    /// stylesheet hrefs when a CSS file change is detected.
+    /// Script tag injected into the host page for CSS hot reload. On each message from /_hermes/css-reload, after a
+    /// short debounce, it swaps every stylesheet link for a cache-busted copy and re-imports the scoped CSS bundles they pull in.
     /// </summary>
     private const string CssHotReloadScriptTag = """
         <script>
         (function() {
+            var bundleImport = /\.bundle\.scp\.css(\?|$)/;
+            var versionParameter = /([?&])v=\d+(&|$)/;
+            var pending;
+
+            function bust(href, version) {
+                var stripped = href.replace(versionParameter, function(match, lead, tail) { return tail === '&' ? lead : ''; }).replace(/[?&]$/, '');
+                return stripped + (stripped.indexOf('?') >= 0 ? '&' : '?') + 'v=' + version;
+            }
+
+            // A library's bundle comes in through an @import whose URL never changes, which a WebView may reuse, so it is imported under a new one
+            function replaceBundleImports(sheet, version) {
+                var rules;
+                try { rules = sheet.cssRules; } catch (e) { return; }
+                for (var i = 0; i < rules.length; i++) {
+                    var rule = rules[i];
+                    if (!rule.href || !bundleImport.test(rule.href) || bust(rule.href, version) === rule.href) continue;
+                    var original = rule.cssText;
+                    var layer = rule.layerName == null ? '' : rule.layerName === '' ? ' layer' : ' layer(' + rule.layerName + ')';
+                    var media = rule.media && rule.media.mediaText ? ' ' + rule.media.mediaText : '';
+                    sheet.deleteRule(i);
+                    try { sheet.insertRule('@import url("' + bust(rule.href, version) + '")' + layer + media + ';', i); }
+                    catch (e) { sheet.insertRule(original, i); }
+                }
+            }
+
+            function refresh() {
+                var version = Date.now();
+                document.querySelectorAll('link[rel="stylesheet"]').forEach(function(link) {
+                    var clone = link.cloneNode(true);
+                    clone.href = bust(link.href, version);
+                    // The refetched app bundle brings back the original import URLs, so they are replaced once it loads.
+                    // WebKit fires load again when an inserted import loads, hence once.
+                    clone.addEventListener('load', function() {
+                        link.remove();
+                        if (clone.sheet) replaceBundleImports(clone.sheet, version);
+                    }, { once: true });
+                    clone.addEventListener('error', function() { clone.remove(); }, { once: true });
+                    link.after(clone);
+                });
+                Array.prototype.forEach.call(document.styleSheets, function(sheet) { replaceBundleImports(sheet, version); });
+            }
+
             var es = new EventSource('/_hermes/css-reload');
             es.onmessage = function() {
-                document.querySelectorAll('link[rel="stylesheet"]').forEach(function(link) {
-                    var url = new URL(link.href);
-                    url.searchParams.set('_hr', Date.now());
-                    link.href = url.toString();
-                });
+                clearTimeout(pending);
+                pending = setTimeout(refresh, 150);
             };
         })();
         </script>

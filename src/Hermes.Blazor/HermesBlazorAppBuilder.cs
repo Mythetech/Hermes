@@ -417,7 +417,8 @@ public sealed class HermesBlazorAppBuilder : IHostApplicationBuilder
                 devServer = DevServer.HermesDevServer.StartAsync(
                     hostPage,
                     wwwrootPath,
-                    requestHandlers).GetAwaiter().GetResult();
+                    requestHandlers,
+                    logging: hostBuilder.Configuration.GetSection("Logging")).GetAwaiter().GetResult();
 
                 devBaseUri = devServer.BaseUrl;
             }
