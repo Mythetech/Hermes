@@ -61,7 +61,22 @@ internal static class DevServerManifest
         finally
         {
             if (reduced is not null)
-                File.Delete(reduced);
+                DeleteTemporaryManifest(reduced);
+        }
+    }
+
+    /// <summary>
+    /// Deletes the reduced manifest. A file left in the temp folder, such as one a virus scan holds open, costs nothing,
+    /// while a throw here would discard the provider already built.
+    /// </summary>
+    private static void DeleteTemporaryManifest(string path)
+    {
+        try
+        {
+            File.Delete(path);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
         }
     }
 

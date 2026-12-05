@@ -4,7 +4,9 @@ using System.Net.Sockets;
 using Hermes.Blazor.DevServer;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using Xunit;
 
 namespace Hermes.Tests;
@@ -65,6 +67,17 @@ public sealed class DevServerLoggingTests : IDisposable
 
         Assert.False(enabledBefore);
         Assert.True(requests.IsEnabled(LogLevel.Information));
+    }
+
+    /// <summary>
+    /// The dev server's console lifetime would announce its own environment and content root as the app's.
+    /// </summary>
+    [Fact]
+    public async Task DevServer_LeavesTheHostingStatusMessagesToTheApp()
+    {
+        await using var server = await HermesDevServer.StartAsync("index.html", _wwwroot.FullName);
+
+        Assert.True(server.Services.GetRequiredService<IOptions<ConsoleLifetimeOptions>>().Value.SuppressStatusMessages);
     }
 
     private static int FreePort()

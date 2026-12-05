@@ -7,6 +7,7 @@ using Microsoft.AspNetCore.StaticFiles;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.FileProviders;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 
 namespace Hermes.Blazor.DevServer;
@@ -91,6 +92,14 @@ internal sealed class HermesDevServer : IAsyncDisposable
         });
         builder.WebHost.UseKestrelCore();
         builder.Services.AddRoutingCore();
+        // A page that rebinds its own name to 127.0.0.1 sends that name as the Host, so only loopback names are answered.
+        builder.Services.AddHostFiltering(options =>
+        {
+            options.AllowedHosts = ["127.0.0.1", "localhost", "[::1]"];
+            options.AllowEmptyHosts = false;
+        });
+        // The app reports its own environment and content root; the dev server's would read as the app's.
+        builder.Services.Configure<ConsoleLifetimeOptions>(options => options.SuppressStatusMessages = true);
         if (logging is not null)
             builder.Logging.AddConfiguration(logging);
         builder.Logging.AddSimpleConsole();
@@ -99,6 +108,8 @@ internal sealed class HermesDevServer : IAsyncDisposable
         app.Urls.Add("http://127.0.0.1:0");
 
         var cssChanges = new CssChangeSignal();
+
+        app.UseHostFiltering();
 
         // Intercept the host page request BEFORE UseStaticFiles to inject the
         // CSS hot reload script. WebViewManager navigates to /{hostPage} (e.g.,
@@ -281,7 +292,7 @@ internal sealed class HermesDevServer : IAsyncDisposable
 
     /// <summary>
     /// Script tag injected into the host page for CSS hot reload. On each message from /_hermes/css-reload, after a
-    /// short debounce, it swaps every stylesheet link for a cache-busted copy and re-imports the scoped CSS bundles they pull in.
+    /// short debounce, it points every stylesheet link at a cache-busted URL and re-imports the scoped CSS bundles they pull in.
     /// </summary>
     private const string CssHotReloadScriptTag = """
         <script>
@@ -289,6 +300,7 @@ internal sealed class HermesDevServer : IAsyncDisposable
             var bundleImport = /\.bundle\.scp\.css(\?|$)/;
             var versionParameter = /([?&])v=\d+(&|$)/;
             var pending;
+            var pendingLoads = new WeakMap();
 
             function bust(href, version) {
                 var stripped = href.replace(versionParameter, function(match, lead, tail) { return tail === '&' ? lead : ''; }).replace(/[?&]$/, '');
@@ -311,19 +323,25 @@ internal sealed class HermesDevServer : IAsyncDisposable
                 }
             }
 
+            // The link keeps its element, which Blazor may have rendered and still tracks
             function refresh() {
                 var version = Date.now();
                 document.querySelectorAll('link[rel="stylesheet"]').forEach(function(link) {
-                    var clone = link.cloneNode(true);
-                    clone.href = bust(link.href, version);
-                    // The refetched app bundle brings back the original import URLs, so they are replaced once it loads.
-                    // WebKit fires load again when an inserted import loads, hence once.
-                    clone.addEventListener('load', function() {
-                        link.remove();
-                        if (clone.sheet) replaceBundleImports(clone.sheet, version);
-                    }, { once: true });
-                    clone.addEventListener('error', function() { clone.remove(); }, { once: true });
-                    link.after(clone);
+                    if (link.disabled) return;
+                    var previous = pendingLoads.get(link);
+                    if (previous) link.removeEventListener('load', previous);
+                    var oldSheet = link.sheet;
+                    // The refetched bundle brings back the original import URLs. WebKit also fires load when an import loads,
+                    // in the old sheet or the new, so the listener waits for the new sheet and then stops listening.
+                    var onLoad = function() {
+                        if (!link.sheet || link.sheet === oldSheet) return;
+                        link.removeEventListener('load', onLoad);
+                        pendingLoads.delete(link);
+                        replaceBundleImports(link.sheet, version);
+                    };
+                    pendingLoads.set(link, onLoad);
+                    link.addEventListener('load', onLoad);
+                    link.href = bust(link.href, version);
                 });
                 Array.prototype.forEach.call(document.styleSheets, function(sheet) { replaceBundleImports(sheet, version); });
             }

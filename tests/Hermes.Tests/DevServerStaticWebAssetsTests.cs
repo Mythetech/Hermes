@@ -138,6 +138,30 @@ public sealed class DevServerStaticWebAssetsTests : IDisposable
     }
 
     /// <summary>
+    /// A web page that rebinds its own name to 127.0.0.1 sends that name as the Host, so only loopback names are answered.
+    /// </summary>
+    [Theory]
+    [InlineData("evil.example", 400)]
+    [InlineData("evil.example:{port}", 400)]
+    [InlineData("127.0.0.1.evil.example:{port}", 400)]
+    [InlineData("127.0.0.1:{port}", 200)]
+    [InlineData("localhost:{port}", 200)]
+    [InlineData("[::1]:{port}", 200)]
+    public async Task DevServer_AnswersOnlyRequestsAddressedToALoopbackName(string host, int expected)
+    {
+        var manifest = WriteFixture();
+
+        await using var server = await HermesDevServer.StartAsync("index.html", MissingWwwroot(), manifestPath: manifest);
+        var address = new Uri(server.BaseUrl);
+        var hostHeader = host.Replace("{port}", address.Port.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        var (page, _) = await RawGetAsync(address, "/", hostHeader);
+        var (asset, _) = await RawGetAsync(address, "/_content/Lib/lib.css", hostHeader);
+
+        Assert.Equal(expected, page);
+        Assert.Equal(expected, asset);
+    }
+
+    /// <summary>
     /// The fixture's first content root is missing, so every other root moves down one place when it is left out.
     /// </summary>
     [Fact]
@@ -189,6 +213,7 @@ public sealed class DevServerStaticWebAssetsTests : IDisposable
             {
                 Write(Path.Combine(styles, "site.css"), $"rewrite {++rewrite}");
                 await Task.WhenAny(changed.Task, Task.Delay(250, timeout.Token));
+                timeout.Token.ThrowIfCancellationRequested();
             }
 
             Assert.Single(watchers);
@@ -397,13 +422,13 @@ public sealed class DevServerStaticWebAssetsTests : IDisposable
     /// <summary>
     /// Sends the request target as written, since HttpClient would resolve its dot segments before sending.
     /// </summary>
-    private static async Task<(int Status, string Body)> RawGetAsync(Uri server, string target)
+    private static async Task<(int Status, string Body)> RawGetAsync(Uri server, string target, string? host = null)
     {
         using var client = new TcpClient();
         await client.ConnectAsync(server.Host, server.Port);
         await using var stream = client.GetStream();
 
-        var request = Encoding.ASCII.GetBytes($"GET {target} HTTP/1.1\r\nHost: {server.Authority}\r\nConnection: close\r\n\r\n");
+        var request = Encoding.ASCII.GetBytes($"GET {target} HTTP/1.1\r\nHost: {host ?? server.Authority}\r\nConnection: close\r\n\r\n");
         await stream.WriteAsync(request);
 
         using var reader = new StreamReader(stream, Encoding.UTF8);
