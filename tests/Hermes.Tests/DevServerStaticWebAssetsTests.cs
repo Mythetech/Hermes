@@ -443,9 +443,6 @@ public sealed class DevServerStaticWebAssetsTests : IDisposable
     }
 
     /// <summary>
-    /// Sends the request target as written, since HttpClient would resolve its dot segments before sending.
-    /// </summary>
-    /// <summary>
     /// Sends a GET with the given Host header and reads only the status line, since the reload stream never ends.
     /// </summary>
     private static async Task<int> RawStatusAsync(Uri server, string target, string host, CancellationToken cancellationToken)
@@ -461,6 +458,9 @@ public sealed class DevServerStaticWebAssetsTests : IDisposable
         return int.Parse(statusLine.Split(' ', 3)[1], System.Globalization.CultureInfo.InvariantCulture);
     }
 
+    /// <summary>
+    /// Sends the request target as written, since HttpClient would resolve its dot segments before sending.
+    /// </summary>
     private static async Task<(int Status, string Body)> RawGetAsync(Uri server, string target, string? host = null)
     {
         using var client = new TcpClient();
