@@ -306,8 +306,8 @@ internal sealed class LinuxWindowBackend : IHermesWindowBackend
             if (!_customSchemeHandlers.ContainsKey(scheme))
             {
                 throw new InvalidOperationException(
-                    "Custom schemes must be registered before Initialize() is called. " +
-                    "Register schemes before calling Show() or WaitForClose().");
+                    $"The custom scheme '{scheme}' was registered after the window's WebView was created. On Linux, " +
+                    "register custom schemes before the window is shown: before Show(), WaitForClose(), or a Hermes.Web app's Run().");
             }
             // Update the handler for an existing scheme
             _customSchemeHandlers[scheme] = handler;
