@@ -145,6 +145,18 @@
                         img.src = '/hermes-test/pixel.png?probe=' + Date.now();
                     }
 
+                    // Loads an image from a custom scheme the app registered; see CustomSchemeProbe
+                    if (msg.type === 'custom-scheme-query') {
+                        var schemeImg = new Image();
+                        schemeImg.onload = function() {
+                            window.external.sendMessage(JSON.stringify({ type: 'custom-scheme', loaded: true, width: schemeImg.naturalWidth, height: schemeImg.naturalHeight }));
+                        };
+                        schemeImg.onerror = function() {
+                            window.external.sendMessage(JSON.stringify({ type: 'custom-scheme', loaded: false }));
+                        };
+                        schemeImg.src = msg.url;
+                    }
+
                     // Loads a page from another origin in an iframe; see SubframeProbeServer
                     if (msg.type === 'subframe-probe') {
                         var frame = document.createElement('iframe');

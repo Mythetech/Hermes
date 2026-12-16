@@ -49,12 +49,24 @@ public sealed class HermesWindow : IDisposable
     /// Call this early in application startup (e.g., at the start of Main()).
     /// On Windows, this begins WebView2 environment creation on a background thread.
     /// </summary>
-    public static void Prewarm()
+    public static void Prewarm() => Prewarm([]);
+
+    /// <summary>
+    /// Pre-warm platform resources for faster first-window creation, naming the custom schemes the app's windows will register.
+    /// Call this early in application startup (e.g., at the start of Main()).
+    /// </summary>
+    /// <remarks>
+    /// WebView2 fixes an environment's custom schemes when it creates it, so on Windows a window can register a scheme
+    /// other than http and https only if it is named here. Other platforms ignore the names.
+    /// </remarks>
+    /// <param name="customSchemes">The custom schemes, such as <c>"media"</c>, that windows will pass to <see cref="RegisterCustomScheme"/>.</param>
+    public static void Prewarm(params string[] customSchemes)
     {
+        ArgumentNullException.ThrowIfNull(customSchemes);
 #if WINDOWS
         if (OperatingSystem.IsWindows())
         {
-            Platforms.Windows.WebView2EnvironmentPool.Instance.BeginPrewarm();
+            Platforms.Windows.WebView2EnvironmentPool.Instance.BeginPrewarm(customSchemes);
         }
 #endif
         // Linux and macOS: no pre-warming needed (GTK init is fast, macOS uses native WebKit)
@@ -364,6 +376,10 @@ public sealed class HermesWindow : IDisposable
     /// <summary>
     /// Register a custom URL scheme handler.
     /// </summary>
+    /// <remarks>
+    /// On macOS and Linux, register it before the window is shown. On Windows, an app that calls <see cref="Prewarm(string[])"/>
+    /// must name there every scheme other than http and https that it registers.
+    /// </remarks>
     public HermesWindow RegisterCustomScheme(string scheme, Func<string, (Stream? Content, string? ContentType)> handler)
     {
         _backend.RegisterCustomScheme(scheme, handler);

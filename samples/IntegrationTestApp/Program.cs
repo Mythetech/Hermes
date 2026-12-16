@@ -25,7 +25,7 @@ public static class Program
         Console.WriteLine("═══════════════════════════════════════════════════════════════");
         Console.WriteLine();
 
-        HermesWindow.Prewarm();
+        HermesWindow.Prewarm(CustomSchemeProbe.Scheme);
 
         var builder = HermesBlazorAppBuilder.CreateDefault(args);
 
@@ -60,6 +60,10 @@ public static class Program
         builder.RootComponents.Add<App>("#app");
 
         var app = builder.Build();
+
+        // Hermes.Blazor shows the window in Build(); only Windows, which looks handlers up per request, takes a scheme now.
+        if (OperatingSystem.IsWindows())
+            app.MainWindow.RegisterCustomScheme(CustomSchemeProbe.Scheme, CustomSchemeProbe.Handle);
 
         app.MainWindow.MenuBar
             .AddMenu("File", file =>

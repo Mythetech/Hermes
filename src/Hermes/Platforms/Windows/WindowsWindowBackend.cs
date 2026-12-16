@@ -375,6 +375,7 @@ internal sealed class WindowsWindowBackend : IHermesWindowBackend
 
     public void RegisterCustomScheme(string scheme, Func<string, (Stream? Content, string? ContentType)> handler)
     {
+        WebView2EnvironmentPool.Instance.CustomSchemes.Add(scheme);
         _customSchemeHandlers[scheme] = handler;
 
         if (_webView is not null)

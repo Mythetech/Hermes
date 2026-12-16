@@ -10,7 +10,7 @@ public static class RequestHandlerProbe
     public const int Width = 3;
     public const int Height = 2;
 
-    private static readonly byte[] Png = Convert.FromBase64String(
+    internal static readonly byte[] Png = Convert.FromBase64String(
         "iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAYAAACddGYaAAAAEUlEQVR4nGM4oaHxH4YZkDkAoS0Miz+GyrYAAAAASUVORK5CYII=");
 
     private static volatile string? _lastUrl;

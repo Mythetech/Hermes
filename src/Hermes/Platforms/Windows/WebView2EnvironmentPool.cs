@@ -1,5 +1,6 @@
 // Copyright (c) Mythetech. Licensed under the MIT License.
 using System.Runtime.Versioning;
+using Hermes.Infrastructure;
 using Hermes.Storage;
 using Microsoft.Web.WebView2.Core;
 
@@ -23,12 +24,18 @@ internal sealed class WebView2EnvironmentPool
 
     private WebView2EnvironmentPool() { }
 
+    /// <summary>The custom schemes the environment registers, fixed once it starts being created.</summary>
+    public CustomSchemeRegistry CustomSchemes { get; } = new();
+
     /// <summary>
     /// Begin pre-warming the WebView2 environment. Call early in app startup.
     /// Fire-and-forget - must be called from an STA thread.
     /// </summary>
-    public void BeginPrewarm()
+    public void BeginPrewarm(IEnumerable<string> customSchemes)
     {
+        foreach (var scheme in customSchemes)
+            CustomSchemes.Add(scheme);
+
         _ = GetOrCreateEnvironmentAsync();
     }
 
@@ -62,7 +69,7 @@ internal sealed class WebView2EnvironmentPool
             }
 
             // Start initialization
-            _initTask = CreateEnvironmentAsync();
+            _initTask = CreateEnvironmentAsync(CustomSchemes.Fix());
             _sharedEnvironment = await _initTask;
             return _sharedEnvironment;
         }
@@ -73,7 +80,7 @@ internal sealed class WebView2EnvironmentPool
         }
     }
 
-    private static async Task<CoreWebView2Environment> CreateEnvironmentAsync()
+    private static async Task<CoreWebView2Environment> CreateEnvironmentAsync(IReadOnlyList<string> customSchemes)
     {
         // One folder per app: apps sharing a folder share web storage and must register identical schemes.
         var userDataFolder = AppDataDirectories.GetUserDataPath(Path.Combine("WebView2", AppDataDirectories.GetApplicationName()));
@@ -82,7 +89,26 @@ internal sealed class WebView2EnvironmentPool
         return await CoreWebView2Environment.CreateAsync(
             browserExecutableFolder: null,
             userDataFolder: userDataFolder,
-            options: null);
+            options: CreateOptions(customSchemes));
+    }
+
+    private static CoreWebView2EnvironmentOptions? CreateOptions(IReadOnlyList<string> customSchemes)
+    {
+        if (customSchemes.Count == 0)
+            return null;
+
+        var options = new CoreWebView2EnvironmentOptions();
+        foreach (var scheme in customSchemes)
+        {
+            // Secure, so a page on http://localhost doesn't treat the scheme's content as mixed.
+            options.CustomSchemeRegistrations.Add(new CoreWebView2CustomSchemeRegistration(scheme)
+            {
+                HasAuthorityComponent = true,
+                TreatAsSecure = true,
+            });
+        }
+
+        return options;
     }
 
     /// <summary>
