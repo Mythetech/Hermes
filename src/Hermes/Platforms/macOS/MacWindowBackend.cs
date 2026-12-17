@@ -323,8 +323,8 @@ internal sealed class MacWindowBackend : IHermesWindowBackend
             if (!_customSchemeHandlers.ContainsKey(scheme))
             {
                 throw new InvalidOperationException(
-                    "Custom schemes must be registered before Initialize() is called on macOS. " +
-                    "Register schemes before calling Show() or WaitForClose().");
+                    $"The custom scheme '{scheme}' was registered after the window's WebView was created. On macOS, " +
+                    "register custom schemes before the window is shown: before Show(), WaitForClose(), or a Hermes.Web app's Run().");
             }
             // Update the handler for an existing scheme
             _customSchemeHandlers[scheme] = handler;
@@ -633,15 +633,9 @@ internal sealed class MacWindowBackend : IHermesWindowBackend
                 var (stream, handlerContentType) = handler(url);
                 if (stream is not null)
                 {
-                    using var ms = new MemoryStream();
+                    IntPtr resultPtr;
                     using (stream)
-                        stream.CopyTo(ms);
-                    var data = ms.ToArray();
-
-                    numBytes = data.Length;
-                    // Never a null buffer for empty content: null is how the native side answers 404.
-                    var resultPtr = Marshal.AllocHGlobal(Math.Max(numBytes, 1));
-                    Marshal.Copy(data, 0, resultPtr, numBytes);
+                        resultPtr = SchemeResponseBuffer.Copy(stream, out numBytes);
 
                     // Use Content-Type from handler if provided, otherwise fall back to extension-based detection
                     var contentType = handlerContentType ?? GetContentType(uri.AbsolutePath);

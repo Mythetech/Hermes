@@ -35,7 +35,8 @@ internal static class AppOriginPolicy
             && a.Port == b.Port;
     }
 
-    private static bool IsWebScheme(string scheme) =>
+    /// <summary>Whether a scheme is http or https, which WebView2 serves without registering a custom scheme.</summary>
+    public static bool IsWebScheme(string scheme) =>
         string.Equals(scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase)
         || string.Equals(scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase);
 }

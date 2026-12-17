@@ -1,5 +1,7 @@
 // Copyright (c) Mythetech. Licensed under the MIT License.
 using System.Runtime.Versioning;
+using Hermes.Infrastructure;
+using Hermes.Storage;
 using Microsoft.Web.WebView2.Core;
 
 namespace Hermes.Platforms.Windows;
@@ -19,17 +21,21 @@ internal sealed class WebView2EnvironmentPool
     private readonly SemaphoreSlim _initLock = new(1, 1);
     private CoreWebView2Environment? _sharedEnvironment;
     private Task<CoreWebView2Environment>? _initTask;
-    private string? _userDataFolder;
 
     private WebView2EnvironmentPool() { }
+
+    /// <summary>The custom schemes the environment registers, fixed once it starts being created.</summary>
+    public CustomSchemeRegistry CustomSchemes { get; } = new();
 
     /// <summary>
     /// Begin pre-warming the WebView2 environment. Call early in app startup.
     /// Fire-and-forget - must be called from an STA thread.
     /// </summary>
-    public void BeginPrewarm(string? userDataFolder = null)
+    public void BeginPrewarm(IEnumerable<string> customSchemes)
     {
-        _userDataFolder = userDataFolder;
+        foreach (var scheme in customSchemes)
+            CustomSchemes.Add(scheme);
+
         _ = GetOrCreateEnvironmentAsync();
     }
 
@@ -37,8 +43,7 @@ internal sealed class WebView2EnvironmentPool
     /// Get the pre-warmed environment, or create one if not yet ready.
     /// Returns the shared environment instance.
     /// </summary>
-    public async ValueTask<CoreWebView2Environment> GetOrCreateEnvironmentAsync(
-        string? userDataFolder = null)
+    public async ValueTask<CoreWebView2Environment> GetOrCreateEnvironmentAsync()
     {
         // Fast path: environment already created
         if (_sharedEnvironment is not null)
@@ -64,7 +69,7 @@ internal sealed class WebView2EnvironmentPool
             }
 
             // Start initialization
-            _initTask = CreateEnvironmentAsync(userDataFolder ?? _userDataFolder);
+            _initTask = CreateEnvironmentAsync(CustomSchemes.Fix());
             _sharedEnvironment = await _initTask;
             return _sharedEnvironment;
         }
@@ -75,19 +80,30 @@ internal sealed class WebView2EnvironmentPool
         }
     }
 
-    private static async Task<CoreWebView2Environment> CreateEnvironmentAsync(string? userDataFolder)
+    private static async Task<CoreWebView2Environment> CreateEnvironmentAsync(IReadOnlyList<string> customSchemes)
     {
-        userDataFolder ??= Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "Hermes",
-            "WebView2");
-
+        // One folder per app: apps sharing a folder share web storage and must register identical schemes.
+        var userDataFolder = AppDataDirectories.GetUserDataPath(Path.Combine("WebView2", AppDataDirectories.GetApplicationName()));
         Directory.CreateDirectory(userDataFolder);
 
         return await CoreWebView2Environment.CreateAsync(
             browserExecutableFolder: null,
             userDataFolder: userDataFolder,
-            options: null);
+            options: CreateOptions(customSchemes));
+    }
+
+    private static CoreWebView2EnvironmentOptions? CreateOptions(IReadOnlyList<string> customSchemes)
+    {
+        if (customSchemes.Count == 0)
+            return null;
+
+        // Secure, so a page on http://localhost doesn't treat the scheme's content as mixed.
+        var registrations = customSchemes
+            .Select(scheme => new CoreWebView2CustomSchemeRegistration(scheme) { HasAuthorityComponent = true, TreatAsSecure = true })
+            .ToList();
+
+        // The list goes through the constructor: without one, CustomSchemeRegistrations is null.
+        return new CoreWebView2EnvironmentOptions(customSchemeRegistrations: registrations);
     }
 
     /// <summary>
