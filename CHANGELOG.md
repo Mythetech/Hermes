@@ -2,6 +2,24 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.5.2] - 2026-12-16
+
+### Added
+
+- `HermesWindow.Prewarm(params string[] customSchemes)` names the custom schemes the app's windows will register, such as `HermesWindow.Prewarm("art")`. WebView2 fixes an environment's custom schemes when it creates it, so on Windows an app that calls `Prewarm()` must name there every scheme other than http and https that it registers. Other platforms ignore the names
+
+### Changed
+
+- Windows: each app keeps its WebView2 data in a folder of its own, `%LOCALAPPDATA%\Hermes\WebView2\{entry assembly name}`. Every Hermes app used to share `%LOCALAPPDATA%\Hermes\WebView2`, and with it the local storage, IndexedDB and cookies of the one `http://localhost` origin they are all served from. Nothing is moved over, so an app's web storage on Windows starts empty once after the update
+- Windows: `RegisterCustomScheme` with a scheme other than http and https throws `InvalidOperationException` once the WebView2 environment was created without it, as happens when the app calls `Prewarm()` without naming it. The message names the `Prewarm` call to add. Such a scheme never reached its handler on Windows before (see Fixed)
+- macOS and Linux: a custom scheme response is copied once on its way to the WebView, from the handler's stream straight into native memory, which macOS hands to WebKit without another copy. It used to be copied four times on macOS and three on Linux
+
+### Fixed
+
+- Windows: a custom scheme other than http and https, such as `art://`, reaches its handler. WebView2 only routes a scheme registered when its environment is created, and Hermes never registered one, so every request for it failed. Name it in `Prewarm`, or, in an app that doesn't call `Prewarm`, register it before the first window is shown
+- macOS: Hermes no longer sets WebKit's `domPasteAllowed` preference, which never applied (WebKit's key is `DOMPasteAllowed`) and logged `Failed to enable domPasteAllowed` each time a window was created. Paste in the page works as before
+- macOS and Linux: registering a custom scheme after the window's WebView was created throws a message that names the scheme and says to register it before `Show()`, `WaitForClose()` or a Hermes.Web app's `Run()`. It named only `Show()` and `WaitForClose()`, which a Hermes.Web app never calls
+
 ## [1.5.1] - 2026-12-05
 
 ### Fixed
