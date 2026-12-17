@@ -97,18 +97,13 @@ internal sealed class WebView2EnvironmentPool
         if (customSchemes.Count == 0)
             return null;
 
-        var options = new CoreWebView2EnvironmentOptions();
-        foreach (var scheme in customSchemes)
-        {
-            // Secure, so a page on http://localhost doesn't treat the scheme's content as mixed.
-            options.CustomSchemeRegistrations.Add(new CoreWebView2CustomSchemeRegistration(scheme)
-            {
-                HasAuthorityComponent = true,
-                TreatAsSecure = true,
-            });
-        }
+        // Secure, so a page on http://localhost doesn't treat the scheme's content as mixed.
+        var registrations = customSchemes
+            .Select(scheme => new CoreWebView2CustomSchemeRegistration(scheme) { HasAuthorityComponent = true, TreatAsSecure = true })
+            .ToList();
 
-        return options;
+        // The list goes through the constructor: without one, CustomSchemeRegistrations is null.
+        return new CoreWebView2EnvironmentOptions(customSchemeRegistrations: registrations);
     }
 
     /// <summary>
