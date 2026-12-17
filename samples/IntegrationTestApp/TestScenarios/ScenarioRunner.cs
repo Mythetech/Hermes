@@ -108,6 +108,10 @@ public sealed class ScenarioRunner : IDisposable
         // The page loads an image from a mapped path, so it also needs the WebView up
         await RunRequestHandlerTestAsync();
 
+        // Only Windows can register a scheme after Hermes.Blazor's Build() has shown the window
+        if (OperatingSystem.IsWindows())
+            await RunCustomSchemeTestAsync();
+
         // A cross-origin iframe tries every route to the host; last, so its page stays out of the other scenarios
         await RunSubframeIsolationTestAsync();
 
@@ -379,6 +383,32 @@ public sealed class ScenarioRunner : IDisposable
         catch (Exception ex)
         {
             TestReporter.Fail("request-handler", ex.Message);
+        }
+    }
+
+    private async Task RunCustomSchemeTestAsync()
+    {
+        const string testName = "custom-scheme";
+        TestReporter.Start(testName);
+        try
+        {
+            var reply = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+            _app.MainWindow.OnWebMessage(msg =>
+            {
+                if (msg.Contains("\"custom-scheme\"", StringComparison.Ordinal))
+                    reply.TrySetResult(msg);
+            });
+
+            var query = JsonSerializer.Serialize(new { type = "custom-scheme-query", url = CustomSchemeProbe.PixelUrl });
+            _app.MainWindow.Invoke(() => _app.MainWindow.SendMessage(query));
+            var result = await reply.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+            var expected = $"\"loaded\":true,\"width\":{RequestHandlerProbe.Width},\"height\":{RequestHandlerProbe.Height}";
+            TestReporter.Assert(testName, result.Contains(expected, StringComparison.Ordinal), $"The page reported {result}");
+        }
+        catch (Exception ex)
+        {
+            TestReporter.Fail(testName, ex.Message);
         }
     }
 
