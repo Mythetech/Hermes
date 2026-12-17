@@ -148,11 +148,6 @@ static NSArray<NSString*>* SplitLines(const char* joined) {
         } @catch (NSException *e) {
             NSLog(@"[Hermes] Failed to enable javaScriptCanAccessClipboard: %@", [e reason]);
         }
-        @try {
-            [prefs setValue:@YES forKey:@"domPasteAllowed"];
-        } @catch (NSException *e) {
-            NSLog(@"[Hermes] Failed to enable domPasteAllowed: %@", [e reason]);
-        }
 
         // DevTools extras only when enabled
         if (params->DevToolsEnabled) {

@@ -43,9 +43,10 @@
 
     if (responseData) {
         if (numBytes > 0) {
-            [urlSchemeTask didReceiveData:[NSData dataWithBytes:responseData length:numBytes]];
+            [urlSchemeTask didReceiveData:[NSData dataWithBytesNoCopy:responseData length:numBytes freeWhenDone:YES]];
+        } else {
+            free(responseData);
         }
-        free(responseData);
     } else {
         [urlSchemeTask didReceiveData:[@"Not Found" dataUsingEncoding:NSUTF8StringEncoding]];
     }
