@@ -132,6 +132,7 @@ ACCEL_VIRT_FLAGS
 
 // Virtual Key Codes (enum)
 VIRTUAL_KEY
+GetKeyState
 
 // MessageBox Styles (enum)
 MESSAGEBOX_STYLE

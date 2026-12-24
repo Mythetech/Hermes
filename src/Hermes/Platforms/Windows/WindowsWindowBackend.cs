@@ -14,6 +14,7 @@ using Windows.Win32;
 using Windows.Win32.Foundation;
 using Windows.Win32.Graphics.Gdi;
 using Windows.Win32.UI.HiDpi;
+using Windows.Win32.UI.Input.KeyboardAndMouse;
 using Windows.Win32.UI.WindowsAndMessaging;
 
 namespace Hermes.Platforms.Windows;
@@ -753,6 +754,8 @@ internal sealed class WindowsWindowBackend : IHermesWindowBackend
 
             _webView.WebResourceRequested += HandleWebResourceRequested;
             _webView.ProcessFailed += HandleWebViewProcessFailed;
+            if (!_options.DevToolsEnabled)
+                _webViewController.AcceleratorKeyPressed += KeepPageFromReloading;
             foreach (var scheme in _customSchemeHandlers.Keys)
             {
                 if (isSmokeTest) Console.WriteLine($"WEBVIEW_INIT:adding_filter:{AppOriginPolicy.RequestFilter(scheme)}");
@@ -843,6 +846,14 @@ internal sealed class WindowsWindowBackend : IHermesWindowBackend
         {
             if (isSmokeTest) Console.WriteLine($"RESOURCE_ERROR:{ex.GetType().Name}:{ex.Message}");
         }
+    }
+
+    // A reload throws away everything the page holds. The page still gets the key, so an app can bind it.
+    private static void KeepPageFromReloading(object? sender, CoreWebView2AcceleratorKeyPressedEventArgs e)
+    {
+        var control = PInvoke.GetKeyState((int)VIRTUAL_KEY.VK_CONTROL) < 0;
+        if (ReloadKeys.Reloads(e.VirtualKey, control))
+            e.IsBrowserAcceleratorKeyEnabled = false;
     }
 
     private void HandleWebViewProcessFailed(object? sender, CoreWebView2ProcessFailedEventArgs e)
