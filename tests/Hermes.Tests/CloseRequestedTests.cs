@@ -153,4 +153,65 @@ public class CloseRequestedTests
 
         Assert.True(testWindow.Backend.IsClosed);
     }
+
+    [Fact]
+    public void Close_FromInsideTheHandler_DoesNotAskAgain()
+    {
+        var callCount = 0;
+        TestableHermesWindow? window = null;
+        using var testWindow = window = new TestableHermesWindow()
+            .SetTitle("Test")
+            .OnCloseRequested(() =>
+            {
+                // A native dialog shown here runs a nested message loop, where a second close can arrive.
+                if (++callCount == 1)
+                    window!.Close();
+                return Task.FromResult(false);
+            });
+
+        testWindow.Show();
+        testWindow.Close();
+
+        Assert.Equal(1, callCount);
+    }
+
+    [Fact]
+    public void Close_FromInsideClosing_DoesNothing()
+    {
+        var closingCount = 0;
+        TestableHermesWindow? window = null;
+        using var testWindow = window = new TestableHermesWindow()
+            .SetTitle("Test")
+            .OnClosing(() =>
+            {
+                if (++closingCount < 5)
+                    window!.Close();
+            });
+
+        testWindow.Show();
+        testWindow.Close();
+
+        Assert.Equal(1, closingCount);
+        Assert.True(testWindow.Backend.IsClosed);
+    }
+
+    [Fact]
+    public void Close_AfterTheWindowIsShownAgain_AsksAgain()
+    {
+        var callCount = 0;
+        using var testWindow = new TestableHermesWindow()
+            .SetTitle("Test")
+            .OnCloseRequested(() =>
+            {
+                callCount++;
+                return Task.FromResult(true);
+            });
+
+        testWindow.Show();
+        testWindow.Close();
+        testWindow.Show();
+        testWindow.Close();
+
+        Assert.Equal(2, callCount);
+    }
 }

@@ -875,6 +875,13 @@ internal sealed class WindowsWindowBackend : IHermesWindowBackend
             Diagnostics.HermesLogger.Warning(message);
         }
 
+        // The page can no longer show or answer a prompt, so asking would leave the app impossible to close.
+        if (e.ProcessFailedKind is CoreWebView2ProcessFailedKind.BrowserProcessExited
+            or CoreWebView2ProcessFailedKind.RenderProcessExited)
+        {
+            CloseRequestedHandler = null;
+        }
+
         if (!Diagnostics.HermesCrashInterceptor.IsEnabled)
             return;
 

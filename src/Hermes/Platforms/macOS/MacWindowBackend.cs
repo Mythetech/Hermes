@@ -20,6 +20,7 @@ internal sealed class MacWindowBackend : IHermesWindowBackend
     private readonly UiInvokeQueue _invokeQueue = new(HermesApplication.RaiseDispatcherUnhandledException);
     private int _uiThreadId;
     private bool _initialized;
+    private bool _isClosing;
     private bool _disposed;
     private bool _dragDrop;
     private TaskCompletionSource<HermesDragResult>? _drag;
@@ -156,6 +157,7 @@ internal sealed class MacWindowBackend : IHermesWindowBackend
 
     public void Show()
     {
+        _isClosing = false;
         EnsureInitialized();
         MacNative.WindowShow(_windowHandle);
     }
@@ -168,7 +170,7 @@ internal sealed class MacWindowBackend : IHermesWindowBackend
 
     public void Close()
     {
-        if (_initialized && _windowHandle != IntPtr.Zero)
+        if (!_isClosing && _initialized && _windowHandle != IntPtr.Zero)
         {
             MacNative.WindowClose(_windowHandle);
         }
@@ -516,12 +518,16 @@ internal sealed class MacWindowBackend : IHermesWindowBackend
 
     private bool OnNativeClosing()
     {
+        // Close() runs at once on macOS, so a Closing handler that calls it, or quits, would come back here.
+        if (_isClosing) return true;
+
         if (CloseRequestedHandler is not null)
         {
             var shouldClose = CloseRequestedHandler();
             if (!shouldClose) return false;
         }
 
+        _isClosing = true;
         Closing?.Invoke();
         return true;
     }

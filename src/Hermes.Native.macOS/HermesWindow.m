@@ -330,7 +330,7 @@ static NSArray<NSString*>* SplitLines(const char* joined) {
     // An onClosing that agrees at once has already closed the window by the time it returns NO.
     if (_onClosing && !_onClosing()) return _isClosed;
 
-    [_window close];
+    if (!_isClosed) [_window close];
     return YES;
 }
 
@@ -355,7 +355,12 @@ static NSArray<NSString*>* SplitLines(const char* joined) {
 }
 
 - (void)closeForQuit {
-    if (![self closeIfAllowed]) return;
+    if (![self closeIfAllowed]) {
+        // The app may be asking in its page, which nobody sees in a hidden or minimized window.
+        [_window deminiaturize:nil];
+        [self show];
+        return;
+    }
 
     // A second quit request, or a close that never reached the delegate, still has to end the loop.
     _isRunning = NO;

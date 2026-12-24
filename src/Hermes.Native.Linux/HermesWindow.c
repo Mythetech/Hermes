@@ -123,7 +123,7 @@ void Hermes_App_ActivateProcessWindow(int pid) {
 // Internal Event Handlers
 // ============================================================================
 
-// Every path that tears the window down (GTK's default delete-event handler,
+// Every path that tears the window down (Close's idle, GTK's default delete-event handler,
 // hermes_window_destroy) emits "destroy", so forgetting the pointers here is what stops a later
 // hermes_window_destroy from destroying the freed window a second time, and the exports from touching
 // the freed WebView. That use-after-free printed a Gtk-CRITICAL on most closes and segfaulted on others
@@ -142,12 +142,12 @@ static void on_window_destroyed(GtkWidget* widget, gpointer user_data) {
     }
 }
 
-// gtk_window_close sends the delete-event the window manager's close button sends, so onClosing is asked
-// here too. It does nothing for a window that was never shown, which is destroyed as it is.
+// Emits the delete-event the window manager's close button sends, so onClosing is asked here too.
+// gtk_window_close would do nothing while a native dialog holds the grab, or before the window is shown.
 static gboolean close_widget_idle(gpointer data) {
-    if (gtk_widget_get_realized(GTK_WIDGET(data))) {
-        gtk_window_close(GTK_WINDOW(data));
-    } else {
+    gboolean refused = FALSE;
+    g_signal_emit_by_name(data, "delete-event", NULL, &refused);
+    if (!refused) {
         gtk_widget_destroy(GTK_WIDGET(data));
     }
     return G_SOURCE_REMOVE;

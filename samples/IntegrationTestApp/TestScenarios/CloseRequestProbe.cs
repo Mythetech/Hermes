@@ -5,8 +5,8 @@ using Hermes;
 namespace IntegrationTestApp.TestScenarios;
 
 /// <summary>
-/// Proves that every way of closing the window asks its <c>OnCloseRequested</c> handler, that a refused close
-/// leaves the window open, and that an allowed one raises <c>Closing</c> once.
+/// Proves that <c>Close()</c>, and on macOS a Quit, ask the <c>OnCloseRequested</c> handler, that the app keeps
+/// running when it refuses, and that a close it allows later raises <c>Closing</c> once.
 /// </summary>
 public static partial class CloseRequestProbe
 {
@@ -21,11 +21,16 @@ public static partial class CloseRequestProbe
     {
         _started = true;
         window.Invoke(() => window
-            .OnClosing(() => Interlocked.Increment(ref _closed))
-            .OnCloseRequested(() =>
+            .OnClosing(() =>
+            {
+                if (Interlocked.Increment(ref _closed) < 5)
+                    window.Close();
+            })
+            .OnCloseRequested(async () =>
             {
                 Interlocked.Increment(ref _asked);
-                return Task.FromResult(_allow);
+                await Task.Delay(50);
+                return _allow;
             }));
 
         window.Invoke(window.Close);
@@ -41,7 +46,7 @@ public static partial class CloseRequestProbe
         return Problem("Quit", expected: 2);
     }
 
-    /// <summary>Ends the app the way a person would: Quit on macOS, the close button elsewhere.</summary>
+    /// <summary>Ends the app with a Quit on macOS and <c>Close()</c>, which the title bar's button calls, elsewhere.</summary>
     public static void CloseForGood(HermesWindow window)
     {
         _allow = true;
