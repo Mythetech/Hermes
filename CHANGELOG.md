@@ -2,6 +2,21 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Changed
+
+- macOS: a quit (Cmd+Q, the Dock, a quit Apple event, logout) asks the `OnCloseRequested` handler and raises `Closing`, as the close button does. A handler that returns false keeps the app running, and refusing during a logout cancels the logout. A quit used to close the window without either, which lost unsaved work and, with remembered window state, the window's last position and size
+- macOS and Linux: `HermesWindow.Close()` asks the `OnCloseRequested` handler and raises `Closing`, as it already did on Windows. An app that calls `Close()` after its own prompt is asked again, so make the prompt the handler's
+- Windows: F5 and Ctrl+R no longer reload the page unless `DevToolsEnabled` is on. A reload lost everything the page held. The page still receives the keys
+- A close requested while the `OnCloseRequested` handler is still deciding no longer runs the handler a second time
+
+### Fixed
+
+- Linux: the close button in `HermesTitleBar` asks the `OnCloseRequested` handler and raises `Closing`. It destroyed the window without either
+- macOS: `Closing` is raised for a close that an `OnCloseRequested` handler allowed
+- macOS and Linux: an app whose WebView process crashed can be closed when it has an `OnCloseRequested` handler. The page that would show the prompt is gone, so the handler is no longer asked until the app registers one again
+
 ## [1.5.2] - 2026-12-16
 
 ### Added

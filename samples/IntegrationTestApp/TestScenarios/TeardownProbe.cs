@@ -28,7 +28,7 @@ public sealed class TeardownProbe : IHostedService
     {
         var reason = !_stopped ? "hosted services were not stopped after the window closed"
             : !PageTeardownProbe.Disposed ? "the page's services did not finish disposing after the window closed"
-            : InvokeAfterLoopProbe.Failure();
+            : InvokeAfterLoopProbe.Failure() ?? CloseRequestProbe.Failure();
 
         if (reason is null)
         {

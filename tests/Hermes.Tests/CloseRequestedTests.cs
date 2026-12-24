@@ -117,4 +117,40 @@ public class CloseRequestedTests
         testWindow.Close();
         Assert.True(testWindow.Backend.IsClosed);
     }
+
+    [Fact]
+    public void Close_WhileTheHandlerIsStillAsking_DoesNotAskAgain()
+    {
+        var callCount = 0;
+        var answer = new TaskCompletionSource<bool>();
+        using var testWindow = new TestableHermesWindow()
+            .SetTitle("Test")
+            .OnCloseRequested(() =>
+            {
+                callCount++;
+                return answer.Task;
+            });
+
+        testWindow.Show();
+        testWindow.Close();
+        testWindow.Close();
+
+        Assert.Equal(1, callCount);
+        Assert.False(testWindow.Backend.IsClosed);
+    }
+
+    [Fact]
+    public void Close_WithNewHandler_AsksItWhenTheOldOneNeverAnswered()
+    {
+        using var testWindow = new TestableHermesWindow()
+            .SetTitle("Test")
+            .OnCloseRequested(() => new TaskCompletionSource<bool>().Task);
+
+        testWindow.Show();
+        testWindow.Close();
+        testWindow.Window.OnCloseRequested(() => Task.FromResult(true));
+        testWindow.Close();
+
+        Assert.True(testWindow.Backend.IsClosed);
+    }
 }

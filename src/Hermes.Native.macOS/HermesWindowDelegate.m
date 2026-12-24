@@ -33,6 +33,7 @@
 }
 
 - (void)windowWillClose:(NSNotification*)notification {
+    _hermesWindow.isClosed = YES;
     [_hermesWindow endDragAndDrop];
     [_hermesWindow endRunLoop];
 }

@@ -311,6 +311,7 @@ static NSArray<NSString*>* SplitLines(const char* joined) {
 #pragma mark - Lifecycle
 
 - (void)show {
+    _isClosed = NO;
     [_window makeKeyAndOrderFront:nil];
     [NSApp activateIgnoringOtherApps:YES];
 }
@@ -320,7 +321,17 @@ static NSArray<NSString*>* SplitLines(const char* joined) {
 }
 
 - (void)close {
+    [self closeIfAllowed];
+}
+
+- (BOOL)closeIfAllowed {
+    if (_isClosed) return YES;
+
+    // An onClosing that agrees at once has already closed the window by the time it returns NO.
+    if (_onClosing && !_onClosing()) return _isClosed;
+
     [_window close];
+    return YES;
 }
 
 - (void)waitForClose {
@@ -344,7 +355,7 @@ static NSArray<NSString*>* SplitLines(const char* joined) {
 }
 
 - (void)closeForQuit {
-    [_window close];
+    if (![self closeIfAllowed]) return;
 
     // A second quit request, or a close that never reached the delegate, still has to end the loop.
     _isRunning = NO;

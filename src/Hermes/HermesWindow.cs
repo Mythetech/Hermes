@@ -402,12 +402,15 @@ public sealed class HermesWindow : IDisposable
     /// <summary>
     /// Register an async handler that is called before the window closes.
     /// Return true to allow close, false to cancel.
+    /// Asked however the close was requested: the close button, <see cref="Close"/>, or on macOS a quit
+    /// (Cmd+Q, the Dock, logout). It is not asked again while it is still deciding.
     /// Only one handler at a time; calling again replaces the previous one.
     /// Register from MainLayout or a root component with the same lifetime as the window.
     /// </summary>
     public HermesWindow OnCloseRequested(Func<Task<bool>> handler)
     {
         _closeRequestedHandler = handler;
+        _pendingCloseRequest = null;
         _backend.CloseRequestedHandler = HandleCloseRequested;
         return this;
     }
@@ -645,7 +648,7 @@ public sealed class HermesWindow : IDisposable
     }
 
     /// <summary>
-    /// Close the window.
+    /// Close the window, asking the <see cref="OnCloseRequested"/> handler first.
     /// </summary>
     public void Close()
     {
@@ -1157,6 +1160,7 @@ public sealed class HermesWindow : IDisposable
     private bool HandleCloseRequested()
     {
         if (_closeRequestBypassed) return true;
+        if (_pendingCloseRequest is { IsCompleted: false }) return false;
 
         _pendingCloseRequest = RunCloseRequestedAsync();
         return false;
