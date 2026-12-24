@@ -115,6 +115,11 @@ public sealed class ScenarioRunner : IDisposable
         // A cross-origin iframe tries every route to the host; last, so its page stays out of the other scenarios
         await RunSubframeIsolationTestAsync();
 
+        if (OperatingSystem.IsWindows())
+            await RunProbeAsync("reload-key", ReloadKeyProbe.RunAsync);
+
+        await RunProbeAsync("close-request-refused", CloseRequestProbe.RefuseAsync);
+
         // Print summary
         TestReporter.PrintSummary();
 
@@ -130,16 +135,29 @@ public sealed class ScenarioRunner : IDisposable
             var exitCode = TestReporter.AllPassed ? 0 : 1;
             Environment.ExitCode = exitCode;
 
-            // Close must happen on the UI thread
-            _app.MainWindow.Invoke(() => _app.MainWindow.Close());
+            CloseRequestProbe.CloseForGood(_app.MainWindow);
 
-            // Backstop: if Close() doesn't terminate the app within 5 seconds, force exit.
+            // Backstop: if the close doesn't terminate the app within 5 seconds, force exit.
             _ = Task.Run(async () =>
             {
                 await Task.Delay(5000);
-                Console.WriteLine("Force-exiting: Close() did not terminate the app within 5s.");
+                Console.WriteLine("Force-exiting: the close did not terminate the app within 5s.");
                 Environment.Exit(exitCode);
             });
+        }
+    }
+
+    private async Task RunProbeAsync(string testName, Func<HermesWindow, Task<string?>> probe)
+    {
+        TestReporter.Start(testName);
+        try
+        {
+            var problem = await probe(_app.MainWindow);
+            TestReporter.Assert(testName, problem is null, problem);
+        }
+        catch (Exception ex)
+        {
+            TestReporter.Fail(testName, ex.Message);
         }
     }
 

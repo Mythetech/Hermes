@@ -142,8 +142,14 @@ static void on_window_destroyed(GtkWidget* widget, gpointer user_data) {
     }
 }
 
-static gboolean destroy_widget_idle(gpointer data) {
-    gtk_widget_destroy(GTK_WIDGET(data));
+// Emits the delete-event the window manager's close button sends, so onClosing is asked here too.
+// gtk_window_close would do nothing while a native dialog holds the grab, or before the window is shown.
+static gboolean close_widget_idle(gpointer data) {
+    gboolean refused = FALSE;
+    g_signal_emit_by_name(data, "delete-event", NULL, &refused);
+    if (!refused) {
+        gtk_widget_destroy(GTK_WIDGET(data));
+    }
     return G_SOURCE_REMOVE;
 }
 
@@ -854,7 +860,7 @@ void Hermes_Window_Close(void* window) {
     // idle does; destroying an already destroyed widget is then harmless. The destroy handler ends the
     // loop, so there is no separate quit to schedule.
     if (hw->window) {
-        g_idle_add_full(G_PRIORITY_DEFAULT_IDLE, destroy_widget_idle, g_object_ref(hw->window), g_object_unref);
+        g_idle_add_full(G_PRIORITY_DEFAULT_IDLE, close_widget_idle, g_object_ref(hw->window), g_object_unref);
     }
 }
 

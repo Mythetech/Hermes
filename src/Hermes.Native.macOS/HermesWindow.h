@@ -43,6 +43,7 @@
 // State
 @property (nonatomic, assign) int64_t uiThreadId;
 @property (nonatomic, assign) BOOL isRunning;
+@property (nonatomic, assign) BOOL isClosed;
 @property (nonatomic, assign) NSRect premaximizedFrame;
 @property (nonatomic, assign) BOOL devToolsEnabled;
 @property (nonatomic, assign) BOOL customTitleBar;
@@ -73,6 +74,7 @@
 // Lifecycle
 - (void)show;
 - (void)hide;
+/// Asks onClosing, as the close button does, and closes the window if it agrees.
 - (void)close;
 - (void)waitForClose;
 
@@ -82,7 +84,7 @@
 /// Makes waitForClose return if this window is the one running the run loop. Called when the window closes.
 - (void)endRunLoop;
 
-/// Closes the window for an application quit request, which ends its run loop.
+/// Closes the window for an application quit request, which ends its run loop unless onClosing refuses.
 - (void)closeForQuit;
 
 // Properties

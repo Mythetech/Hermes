@@ -701,6 +701,9 @@ internal sealed class LinuxWindowBackend : IHermesWindowBackend
         // ordinary apps get a logged error even without crash interception.
         Diagnostics.HermesLogger.Error("WebView content process terminated");
 
+        // The page can no longer show or answer a prompt, so asking would leave the app impossible to close.
+        CloseRequestedHandler = null;
+
         if (!Diagnostics.HermesCrashInterceptor.IsEnabled)
             return;
 

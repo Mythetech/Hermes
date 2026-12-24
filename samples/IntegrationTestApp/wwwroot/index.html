@@ -157,12 +157,22 @@
                         schemeImg.src = msg.url;
                     }
 
+                    if (msg.type === 'page-loaded-at-query') {
+                        window.external.sendMessage(JSON.stringify({ type: 'page-loaded-at', value: performance.timeOrigin }));
+                    }
+
                     // Loads a page from another origin in an iframe; see SubframeProbeServer
                     if (msg.type === 'subframe-probe') {
                         var frame = document.createElement('iframe');
                         frame.className = 'subframe-probe';
                         frame.src = msg.url;
                         document.body.appendChild(frame);
+                    }
+                });
+
+                window.addEventListener('keydown', function(event) {
+                    if (event.key === 'F5') {
+                        window.external.sendMessage(JSON.stringify({ type: 'reload-key' }));
                     }
                 });
 

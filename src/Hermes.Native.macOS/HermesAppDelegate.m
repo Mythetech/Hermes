@@ -9,6 +9,7 @@
 // returns and nothing after it in the app runs (hosted service shutdown, dispose, the exit code). While
 // a window's waitForClose owns the run loop, a quit request (the Quit menu item, the Dock, a quit Apple
 // event, logout) closes that window instead, which ends the loop and lets the process exit on its own.
+// The window's close handler can refuse, and the app then keeps running.
 - (void)terminate:(id)sender {
     HermesWindow* runLoopWindow = [HermesWindow runLoopWindow];
     if (runLoopWindow) {

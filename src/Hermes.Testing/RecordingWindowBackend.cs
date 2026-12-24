@@ -25,6 +25,7 @@ public sealed class RecordingWindowBackend : IHermesWindowBackend
     private bool _isMinimized;
     private bool _isInitialized;
     private bool _isShown;
+    private bool _isClosing;
     private bool _isClosed;
 
     /// <summary>
@@ -176,6 +177,8 @@ public sealed class RecordingWindowBackend : IHermesWindowBackend
     {
         Recording.RecordMethodCall(nameof(Show));
         _isShown = true;
+        _isClosing = false;
+        _isClosed = false;
     }
 
     public void Hide()
@@ -188,12 +191,15 @@ public sealed class RecordingWindowBackend : IHermesWindowBackend
     {
         Recording.RecordMethodCall(nameof(Close));
 
+        if (_isClosing) return;
+
         if (CloseRequestedHandler is not null)
         {
             var shouldClose = CloseRequestedHandler();
             if (!shouldClose) return;
         }
 
+        _isClosing = true;
         Recording.RecordEvent(nameof(Closing));
         Closing?.Invoke();
         _isClosed = true;

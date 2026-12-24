@@ -27,7 +27,8 @@ public sealed class HermesWindow : IDisposable
     private bool _disposed;
     private Func<Task<bool>>? _closeRequestedHandler;
     private bool _closeRequestBypassed;
-    private Task? _pendingCloseRequest;
+    private bool _closeRequestPending;
+    private Task? _closeRequest;
     private DropCoordinator? _dropCoordinator;
     private readonly Lock _dragLock = new();
     private TaskCompletionSource<Task<HermesDragResult>>? _dragStart;
@@ -402,12 +403,15 @@ public sealed class HermesWindow : IDisposable
     /// <summary>
     /// Register an async handler that is called before the window closes.
     /// Return true to allow close, false to cancel.
+    /// Asked however the close was requested: the close button, <see cref="Close"/>, or on macOS a quit
+    /// (Cmd+Q, the Dock, logout). It is not asked again while it is still deciding.
     /// Only one handler at a time; calling again replaces the previous one.
     /// Register from MainLayout or a root component with the same lifetime as the window.
     /// </summary>
     public HermesWindow OnCloseRequested(Func<Task<bool>> handler)
     {
         _closeRequestedHandler = handler;
+        _closeRequestPending = false;
         _backend.CloseRequestedHandler = HandleCloseRequested;
         return this;
     }
@@ -618,6 +622,7 @@ public sealed class HermesWindow : IDisposable
     /// </summary>
     public void Show()
     {
+        _closeRequestBypassed = false;
         EnsureInitialized();
         _backend.Show();
         Shown?.Invoke();
@@ -645,7 +650,7 @@ public sealed class HermesWindow : IDisposable
     }
 
     /// <summary>
-    /// Close the window.
+    /// Close the window, asking the <see cref="OnCloseRequested"/> handler first.
     /// </summary>
     public void Close()
     {
@@ -1157,16 +1162,18 @@ public sealed class HermesWindow : IDisposable
     private bool HandleCloseRequested()
     {
         if (_closeRequestBypassed) return true;
+        if (_closeRequestPending) return false;
 
-        _pendingCloseRequest = RunCloseRequestedAsync();
+        _closeRequestPending = true;
+        _closeRequest = RunCloseRequestedAsync(_closeRequestedHandler!);
         return false;
     }
 
-    private async Task RunCloseRequestedAsync()
+    private async Task RunCloseRequestedAsync(Func<Task<bool>> handler)
     {
         try
         {
-            var allowed = await _closeRequestedHandler!();
+            var allowed = await handler();
             if (allowed)
             {
                 _closeRequestBypassed = true;
@@ -1178,6 +1185,12 @@ public sealed class HermesWindow : IDisposable
             HermesLogger.Error("CloseRequested handler threw, allowing close", ex);
             _closeRequestBypassed = true;
             Close();
+        }
+        finally
+        {
+            // A replaced handler that answers late says nothing about the one asked since.
+            if (handler == _closeRequestedHandler)
+                _closeRequestPending = false;
         }
     }
 

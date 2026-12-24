@@ -76,6 +76,7 @@ public sealed class HermesWindowOptions
     /// <summary>
     /// Enable browser developer tools (F12).
     /// </summary>
+    /// <remarks>On Windows this also lets F5 and Ctrl+R reload the page, which loses everything it holds.</remarks>
     public bool DevToolsEnabled { get; set; }
 
     /// <summary>
