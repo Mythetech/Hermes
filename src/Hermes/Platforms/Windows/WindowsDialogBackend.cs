@@ -277,7 +277,7 @@ internal sealed class WindowsDialogBackend : IDialogBackend
             for (int i = 0; i < filters.Length; i++)
             {
                 var filter = filters[i];
-                var pattern = string.Join(";", filter.Extensions.Select(e => $"*.{e}"));
+                var pattern = DialogFilterExtensions.ToWindowsPattern(filter.Extensions);
 
                 var nameChars = (filter.Name + '\0').ToCharArray();
                 var specChars = (pattern + '\0').ToCharArray();
