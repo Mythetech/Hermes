@@ -366,6 +366,17 @@ public class NativeStatusIconTests
     }
 
     [Fact]
+    public void Tooltip_BeforeShow_UpdatesBackend()
+    {
+        var backend = new RecordingStatusIconBackend();
+        var icon = new NativeStatusIcon(backend);
+
+        icon.Tooltip = "Before";
+
+        Assert.Contains("SetTooltip:Before", backend.Operations);
+    }
+
+    [Fact]
     public void Tooltip_PostShow_UpdatesBackend()
     {
         var backend = CreateBackend();

@@ -437,9 +437,7 @@ internal sealed class WindowsWindowBackend : IHermesWindowBackend
         _activeDrag?.Cancel();
         _invokeQueue.Dispose();
 
-        _webViewController?.Close();
-        _webViewController = null;
-        _webView = null;
+        CloseWebView();
         _webViewEnvironment = null;
 
         if (!_hwnd.IsNull)
@@ -551,6 +549,7 @@ internal sealed class WindowsWindowBackend : IHermesWindowBackend
             PInvoke.WM_SIZE => instance.HandleSize(lParam),
             PInvoke.WM_MOVE => instance.HandleMove(lParam),
             PInvoke.WM_ACTIVATE => instance.HandleActivate(wParam),
+            PInvoke.WM_SETFOCUS => instance.HandleSetFocus(),
             PInvoke.WM_GETMINMAXINFO => instance.HandleGetMinMaxInfo(lParam),
             PInvoke.WM_COMMAND => instance.HandleCommand(wParam),
             WM_USER_INVOKE => instance.HandleUserInvoke(),
@@ -576,12 +575,19 @@ internal sealed class WindowsWindowBackend : IHermesWindowBackend
         s_hwndToInstance.TryRemove(_hwnd, out _);
         _activeDrag?.Cancel();
 
-        _webViewController?.Close();
-        _webViewController = null;
-        _webView = null;
+        CloseWebView();
 
         PInvoke.PostQuitMessage(0);
         return new LRESULT(0);
+    }
+
+    // Closing can hand the window the focus, which must not go back to the page.
+    private void CloseWebView()
+    {
+        var controller = _webViewController;
+        _webViewController = null;
+        _webView = null;
+        controller?.Close();
     }
 
     private LRESULT HandleSize(LPARAM lParam)
@@ -614,6 +620,25 @@ internal sealed class WindowsWindowBackend : IHermesWindowBackend
             FocusIn?.Invoke();
 
         return PInvoke.DefWindowProc(_hwnd, PInvoke.WM_ACTIVATE, wParam, 0);
+    }
+
+    // Windows gives the keyboard to the top-level window, and WebView2 leaves it there until the host passes it on.
+    private LRESULT HandleSetFocus()
+    {
+        FocusPage();
+        return new LRESULT(0);
+    }
+
+    private void FocusPage()
+    {
+        try
+        {
+            _webViewController?.MoveFocus(CoreWebView2MoveFocusReason.Programmatic);
+        }
+        catch (Exception ex) when (ex is COMException or ArgumentException or InvalidOperationException)
+        {
+            // WebView2 refuses the focus while its window is hidden or its browser process is gone.
+        }
     }
 
     private LRESULT HandleGetMinMaxInfo(LPARAM lParam)
@@ -756,6 +781,7 @@ internal sealed class WindowsWindowBackend : IHermesWindowBackend
             _webView.ProcessFailed += HandleWebViewProcessFailed;
             if (!_options.DevToolsEnabled)
                 _webViewController.AcceleratorKeyPressed += KeepPageFromReloading;
+            _webViewController.AcceleratorKeyPressed += SendShortcutToMenu;
             foreach (var scheme in _customSchemeHandlers.Keys)
             {
                 if (isSmokeTest) Console.WriteLine($"WEBVIEW_INIT:adding_filter:{AppOriginPolicy.RequestFilter(scheme)}");
@@ -763,6 +789,10 @@ internal sealed class WindowsWindowBackend : IHermesWindowBackend
             }
 
             RefitContent();
+
+            // The window got the keyboard before there was a page to pass it to.
+            if (PInvoke.GetFocus() == _hwnd)
+                FocusPage();
 
             if (!string.IsNullOrEmpty(_options.StartUrl))
             {
@@ -851,10 +881,27 @@ internal sealed class WindowsWindowBackend : IHermesWindowBackend
     // A reload throws away everything the page holds. The page still gets the key, so an app can bind it.
     private static void KeepPageFromReloading(object? sender, CoreWebView2AcceleratorKeyPressedEventArgs e)
     {
-        var control = PInvoke.GetKeyState((int)VIRTUAL_KEY.VK_CONTROL) < 0;
-        if (ReloadKeys.Reloads(e.VirtualKey, control))
+        if (ReloadKeys.Reloads(e.VirtualKey, IsDown(VIRTUAL_KEY.VK_CONTROL)))
             e.IsBrowserAcceleratorKeyEnabled = false;
     }
+
+    // Keys pressed in the page never reach the message loop's accelerator table.
+    private void SendShortcutToMenu(object? sender, CoreWebView2AcceleratorKeyPressedEventArgs e)
+    {
+        if (e.KeyEventKind is not (CoreWebView2KeyEventKind.KeyDown or CoreWebView2KeyEventKind.SystemKeyDown))
+            return;
+
+        var (control, shift, alt) = (IsDown(VIRTUAL_KEY.VK_CONTROL), IsDown(VIRTUAL_KEY.VK_SHIFT), IsDown(VIRTUAL_KEY.VK_MENU));
+        if (!MenuShortcutKeys.GoToMenu(e.VirtualKey, control, shift, alt)
+            || _menuBackend?.TryFindShortcut(e.VirtualKey, control, shift, alt, out var menuId) != true)
+            return;
+
+        // Posted, because a dialog opened by the item would otherwise run inside WebView2's event.
+        PInvoke.PostMessage(_hwnd, PInvoke.WM_COMMAND, menuId, 0);
+        e.Handled = true;
+    }
+
+    private static bool IsDown(VIRTUAL_KEY key) => PInvoke.GetKeyState((int)key) < 0;
 
     private void HandleWebViewProcessFailed(object? sender, CoreWebView2ProcessFailedEventArgs e)
     {

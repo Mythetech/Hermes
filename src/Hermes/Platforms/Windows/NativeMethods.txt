@@ -190,6 +190,7 @@ WM_RBUTTONUP
 
 // Foreground / Cursor
 SetForegroundWindow
+GetFocus
 GetCursorPos
 EnumWindows
 GetWindowThreadProcessId
@@ -198,6 +199,8 @@ AllowSetForegroundWindow
 
 // Icon loading
 LoadIcon
+CreateIconFromResourceEx
+DestroyIcon
 
 // Clipboard APIs
 OpenClipboard

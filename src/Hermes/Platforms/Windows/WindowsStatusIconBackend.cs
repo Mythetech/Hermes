@@ -23,8 +23,11 @@ internal sealed class WindowsStatusIconBackend : IStatusIconBackend
 
     private static readonly Dictionary<HWND, WindowsStatusIconBackend> s_hwndToInstance = new();
 
+    // Menu items are added before Initialize, which Show calls.
+    private HMENU _hMenu = CreateMenu();
     private HWND _hwnd;
-    private HMENU _hMenu;
+    private HICON _hIcon;
+    private string _tooltip = "";
     private bool _iconAdded;
     private bool _disposed;
     private uint _nextMenuId = 20000;
@@ -63,30 +66,33 @@ internal sealed class WindowsStatusIconBackend : IStatusIconBackend
             throw new Win32Exception(Marshal.GetLastWin32Error(), "Failed to create tray message window");
 
         s_hwndToInstance[_hwnd] = this;
-
-        _hMenu = PInvoke.CreatePopupMenu();
-        if (_hMenu.IsNull)
-            throw new InvalidOperationException("Failed to create tray popup menu");
     }
 
     public void Show()
     {
         if (_iconAdded) return;
 
-        var nid = CreateNotifyIconData();
-        nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
-        nid.uCallbackMessage = WM_TRAYICON;
-
-        // Use default application icon
-        unsafe
-        {
-            nid.hIcon = (IntPtr)PInvoke.LoadIcon(HINSTANCE.Null, (PCWSTR)(char*)32512).Value; // 32512 = IDI_APPLICATION
-        }
-
+        var nid = CreateShowData();
         if (!ShellNotifyIcon(NIM_ADD, ref nid))
             throw new Win32Exception(Marshal.GetLastWin32Error(), "Failed to add tray icon");
 
         _iconAdded = true;
+    }
+
+    internal NOTIFYICONDATAW CreateShowData()
+    {
+        var nid = CreateNotifyIconData();
+        nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
+        nid.uCallbackMessage = WM_TRAYICON;
+
+        unsafe
+        {
+            var icon = _hIcon.IsNull ? PInvoke.LoadIcon(HINSTANCE.Null, (PCWSTR)(char*)32512) : _hIcon; // 32512 = IDI_APPLICATION
+            nid.hIcon = (IntPtr)icon.Value;
+        }
+        CopyTooltip(nid.szTip);
+
+        return nid;
     }
 
     public void Hide()
@@ -100,25 +106,17 @@ internal sealed class WindowsStatusIconBackend : IStatusIconBackend
 
     public void SetIcon(string filePath)
     {
-        if (!File.Exists(filePath)) return;
+        if (_disposed || !File.Exists(filePath)) return;
 
-        unsafe
-        {
-            fixed (char* path = filePath)
-            {
-                var hIcon = PInvoke.LoadImage(
-                    HINSTANCE.Null,
-                    path,
-                    GDI_IMAGE_TYPE.IMAGE_ICON,
-                    0, 0,
-                    IMAGE_FLAGS.LR_LOADFROMFILE | IMAGE_FLAGS.LR_DEFAULTSIZE);
+        var icon = LoadIconFile(filePath);
+        if (icon.IsNull) return;
 
-                if (!hIcon.IsNull)
-                {
-                    UpdateIcon((IntPtr)hIcon.Value);
-                }
-            }
-        }
+        var previous = _hIcon;
+        _hIcon = icon;
+        if (_iconAdded)
+            Modify(NIF_ICON);
+        if (!previous.IsNull)
+            PInvoke.DestroyIcon(previous);
     }
 
     public void SetIconFromStream(Stream stream)
@@ -137,18 +135,9 @@ internal sealed class WindowsStatusIconBackend : IStatusIconBackend
 
     public void SetTooltip(string tooltip)
     {
-        if (!_iconAdded) return;
-
-        var nid = CreateNotifyIconData();
-        nid.uFlags = NIF_TIP;
-
-        // szTip is a 128-char buffer
-        var tipChars = tooltip.Length > 127 ? tooltip.AsSpan(0, 127) : tooltip.AsSpan();
-        var tipDest = nid.szTip;
-        tipChars.CopyTo(tipDest);
-        tipDest[tipChars.Length] = '\0';
-
-        ShellNotifyIcon(NIM_MODIFY, ref nid);
+        _tooltip = tooltip;
+        if (_iconAdded)
+            Modify(NIF_TIP);
     }
 
     #region Menu Item Operations
@@ -307,6 +296,12 @@ internal sealed class WindowsStatusIconBackend : IStatusIconBackend
             _hwnd = HWND.Null;
         }
 
+        if (!_hIcon.IsNull)
+        {
+            PInvoke.DestroyIcon(_hIcon);
+            _hIcon = HICON.Null;
+        }
+
         CleanupTempIcon();
     }
 
@@ -445,16 +440,50 @@ internal sealed class WindowsStatusIconBackend : IStatusIconBackend
         return nid;
     }
 
-    private void UpdateIcon(IntPtr hIcon)
+    private void Modify(uint flags)
     {
-        if (!_iconAdded) return;
-
-        var nid = CreateNotifyIconData();
-        nid.uFlags = NIF_ICON;
-        nid.hIcon = hIcon;
-
+        var nid = CreateShowData();
+        nid.uFlags = flags;
         ShellNotifyIcon(NIM_MODIFY, ref nid);
     }
+
+    private void CopyTooltip(Span<char> destination) =>
+        _tooltip.AsSpan(0, Math.Min(_tooltip.Length, destination.Length - 1)).CopyTo(destination);
+
+    private static HMENU CreateMenu()
+    {
+        var menu = PInvoke.CreatePopupMenu();
+        return menu.IsNull ? throw new InvalidOperationException("Failed to create tray popup menu") : menu;
+    }
+
+    // LoadImage reads .ico files only.
+    private static unsafe HICON LoadIconFile(string filePath)
+    {
+        const uint iconVersion = 0x00030000;
+
+        byte[] bytes;
+        try
+        {
+            bytes = File.ReadAllBytes(filePath);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return HICON.Null;
+        }
+
+        fixed (byte* image = bytes)
+        fixed (char* path = filePath)
+        {
+            if (bytes.AsSpan().StartsWith(PngSignature))
+                return PInvoke.CreateIconFromResourceEx(image, (uint)bytes.Length, true, iconVersion, 0, 0, IMAGE_FLAGS.LR_DEFAULTSIZE);
+
+            var handle = PInvoke.LoadImage(HINSTANCE.Null, path, GDI_IMAGE_TYPE.IMAGE_ICON, 0, 0,
+                IMAGE_FLAGS.LR_LOADFROMFILE | IMAGE_FLAGS.LR_DEFAULTSIZE);
+            return new HICON(handle.Value);
+        }
+    }
+
+    private static ReadOnlySpan<byte> PngSignature => [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
 
     private void CleanupTempIcon()
     {
@@ -484,7 +513,7 @@ internal sealed class WindowsStatusIconBackend : IStatusIconBackend
     private const uint NIF_TIP = 0x00000004;
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-    private struct NOTIFYICONDATAW
+    internal struct NOTIFYICONDATAW
     {
         public uint cbSize;
         public IntPtr hWnd;

@@ -138,27 +138,19 @@ internal sealed class LinuxDialogBackend : IDialogBackend
     }
 
     /// <summary>
-    /// Marshals DialogFilter array to native format.
-    /// Each filter is encoded as "Name|ext1;ext2;ext3" string.
+    /// Marshals the filters as a native string array: a name, then its patterns, for each filter.
     /// </summary>
     private static (IntPtr, int) MarshalFilters(DialogFilter[]? filters)
     {
-        if (filters == null || filters.Length == 0)
+        var strings = LinuxDialogFilters.ToNamePatternPairs(filters);
+        if (strings.Length == 0)
             return (IntPtr.Zero, 0);
 
-        // Allocate array of pointers
-        var arrayPtr = Marshal.AllocHGlobal(filters.Length * IntPtr.Size);
+        var arrayPtr = Marshal.AllocHGlobal(strings.Length * IntPtr.Size);
+        for (int i = 0; i < strings.Length; i++)
+            Marshal.WriteIntPtr(arrayPtr, i * IntPtr.Size, Marshal.StringToHGlobalAnsi(strings[i]));
 
-        for (int i = 0; i < filters.Length; i++)
-        {
-            var filter = filters[i];
-            // Format: "Name|ext1;ext2;ext3"
-            var filterStr = $"{filter.Name}|{string.Join(";", filter.Extensions)}";
-            var strPtr = Marshal.StringToHGlobalAnsi(filterStr);
-            Marshal.WriteIntPtr(arrayPtr, i * IntPtr.Size, strPtr);
-        }
-
-        return (arrayPtr, filters.Length);
+        return (arrayPtr, strings.Length);
     }
 
     /// <summary>

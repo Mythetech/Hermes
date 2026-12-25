@@ -116,7 +116,15 @@ public sealed class ScenarioRunner : IDisposable
         await RunSubframeIsolationTestAsync();
 
         if (OperatingSystem.IsWindows())
+        {
             await RunProbeAsync("reload-key", ReloadKeyProbe.RunAsync);
+            await RunProbeAsync("window-switch-keyboard", WindowSwitchProbe.RunAsync);
+            await RunProbeAsync("menu-shortcut", MenuShortcutProbe.RunAsync);
+            await RunProbeAsync("tray-menu", TrayMenuProbe.RunAsync);
+        }
+
+        if (OperatingSystem.IsLinux())
+            await RunProbeAsync("dialog-filter", DialogFilterProbe.RunAsync);
 
         await RunProbeAsync("close-request-refused", CloseRequestProbe.RefuseAsync);
 
