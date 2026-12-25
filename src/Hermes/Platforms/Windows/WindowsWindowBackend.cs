@@ -551,6 +551,7 @@ internal sealed class WindowsWindowBackend : IHermesWindowBackend
             PInvoke.WM_SIZE => instance.HandleSize(lParam),
             PInvoke.WM_MOVE => instance.HandleMove(lParam),
             PInvoke.WM_ACTIVATE => instance.HandleActivate(wParam),
+            PInvoke.WM_SETFOCUS => instance.HandleSetFocus(),
             PInvoke.WM_GETMINMAXINFO => instance.HandleGetMinMaxInfo(lParam),
             PInvoke.WM_COMMAND => instance.HandleCommand(wParam),
             WM_USER_INVOKE => instance.HandleUserInvoke(),
@@ -614,6 +615,25 @@ internal sealed class WindowsWindowBackend : IHermesWindowBackend
             FocusIn?.Invoke();
 
         return PInvoke.DefWindowProc(_hwnd, PInvoke.WM_ACTIVATE, wParam, 0);
+    }
+
+    // Windows gives the keyboard to the top-level window, and WebView2 leaves it there until the host passes it on.
+    private LRESULT HandleSetFocus()
+    {
+        FocusPage();
+        return new LRESULT(0);
+    }
+
+    private void FocusPage()
+    {
+        try
+        {
+            _webViewController?.MoveFocus(CoreWebView2MoveFocusReason.Programmatic);
+        }
+        catch (Exception ex) when (ex is COMException or ArgumentException or InvalidOperationException)
+        {
+            // WebView2 refuses the focus while its window is hidden or its browser process is gone.
+        }
     }
 
     private LRESULT HandleGetMinMaxInfo(LPARAM lParam)
@@ -763,6 +783,10 @@ internal sealed class WindowsWindowBackend : IHermesWindowBackend
             }
 
             RefitContent();
+
+            // The window got the keyboard before there was a page to pass it to.
+            if (PInvoke.GetFocus() == _hwnd)
+                FocusPage();
 
             if (!string.IsNullOrEmpty(_options.StartUrl))
             {

@@ -13,6 +13,7 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- Windows: the page has the keyboard when the app's window comes back to the front, such as after Alt+Tab or a dialog, and when it first opens. Keys went nowhere until a click in the page
 - Linux: an Open or Save dialog with a file filter shows the files that match it. The filters never reached GTK, so the dialog showed folders only. Upper and lower case extensions both match, as on Windows and macOS, and `sln`, `.sln` and `*.sln` mean the same
 - Linux: the close button in `HermesTitleBar` asks the `OnCloseRequested` handler and raises `Closing`. It destroyed the window without either
 - macOS: `Closing` is raised for a close that an `OnCloseRequested` handler allowed

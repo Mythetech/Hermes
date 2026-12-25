@@ -190,6 +190,7 @@ WM_RBUTTONUP
 
 // Foreground / Cursor
 SetForegroundWindow
+GetFocus
 GetCursorPos
 EnumWindows
 GetWindowThreadProcessId
