@@ -59,6 +59,7 @@ DrawMenuBar
 GetMenu
 GetSubMenu
 GetMenuItemCount
+GetMenuItemID
 EnableMenuItem
 CheckMenuItem
 GetMenuItemInfoW

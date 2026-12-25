@@ -151,6 +151,34 @@ public sealed class WindowsMenuBackendTests
         Assert.True(_backend.AccelTable.IsNull);
     }
 
+    [Fact]
+    public void RemovedMenu_TakesTheShortcutsOfItsItemsAndSubmenus()
+    {
+        _menuBar["one"].Accelerator = Accelerator.Parse("Ctrl+1");
+        _menuBar.AddMenu("Edit", edit => edit.AddItem("Find", "find", item => item.WithAccelerator("Ctrl+F")));
+        Assert.Equal(3, CopyAcceleratorTableW(_backend.AccelTable, null, 0));
+
+        _menuBar.RemoveMenu("File");
+
+        Assert.Equal("Edit[Find|Ctrl+F]", Shown());
+        Assert.Equal(1, CopyAcceleratorTableW(_backend.AccelTable, null, 0));
+        Assert.True(_backend.TryFindShortcut('F', control: true, shift: false, alt: false, out _));
+    }
+
+    [Fact]
+    public void RemovedMenu_CanBeAddedAgainWithTheSameItems()
+    {
+        _menuBar.RemoveMenu("File");
+
+        _menuBar.AddMenu("File", file => file
+            .AddItem("Save", "save", item => item.WithAccelerator("Ctrl+S"))
+            .AddSubmenu("Recent", recent => recent.AddItem("One", "one")));
+        _menuBar["save"].IsEnabled = false;
+
+        Assert.Equal("File[Save|Ctrl+S (disabled), Recent[One]]", Shown());
+        Assert.Equal(1, CopyAcceleratorTableW(_backend.AccelTable, null, 0));
+    }
+
     private string Shown() => Describe(_backend.MenuBar);
 
     private static string Describe(nint menu) =>
@@ -165,6 +193,9 @@ public sealed class WindowsMenuBackendTests
             var state = GetMenuState(menu, (uint)position, ByPosition);
             return label + ((state & Grayed) != 0 ? " (disabled)" : "") + ((state & Checked) != 0 ? " (checked)" : "");
         }));
+
+    [DllImport("user32.dll")]
+    private static extern int CopyAcceleratorTableW(nint table, byte[]? copy, int length);
 
     [DllImport("user32.dll")]
     private static extern int GetMenuItemCount(nint menu);

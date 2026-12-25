@@ -107,6 +107,9 @@ internal sealed class WindowsMenuBackend : IMenuBackend
         }
 
         _menusByLabel.Remove(label);
+        ForgetItems(hMenu);
+        foreach (var path in _submenusByPath.Keys.Where(path => path.StartsWith(label + "/", StringComparison.Ordinal)).ToList())
+            _submenusByPath.Remove(path);
         PInvoke.DestroyMenu(hMenu);
         if (_useNativeMenu) PInvoke.DrawMenuBar(_hwnd);
     }
@@ -162,11 +165,32 @@ internal sealed class WindowsMenuBackend : IMenuBackend
             return;
 
         PInvoke.RemoveMenu(_hMenuBar, id, MENU_ITEM_FLAGS.MF_BYCOMMAND);
-        _itemIdByCommandId.Remove(itemId);
-        _commandIdByItemId.Remove(id);
-        RemoveAccelerator(id);
+        ForgetItem(id);
 
         if (_useNativeMenu) PInvoke.DrawMenuBar(_hwnd);
+    }
+
+    private void ForgetItems(HMENU hMenu)
+    {
+        for (int i = PInvoke.GetMenuItemCount(hMenu) - 1; i >= 0; i--)
+        {
+            var hSubMenu = PInvoke.GetSubMenu(hMenu, i);
+            if (hSubMenu.IsNull)
+                ForgetItem(PInvoke.GetMenuItemID(hMenu, i));
+            else
+                ForgetItems(hSubMenu);
+        }
+    }
+
+    private void ForgetItem(uint id)
+    {
+        if (!_commandIdByItemId.Remove(id, out var itemId))
+            return;
+
+        // The item may have been added again since, which gave it a new number.
+        if (_itemIdByCommandId.GetValueOrDefault(itemId) == id)
+            _itemIdByCommandId.Remove(itemId);
+        RemoveAccelerator(id);
     }
 
     public void AddSeparator(string menuLabel)
