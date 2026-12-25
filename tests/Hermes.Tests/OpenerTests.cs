@@ -35,18 +35,10 @@ public sealed class OpenerTests
     [InlineData("https://docs.mythetech.com/smoke-test")]
     [InlineData("HTTP://DOCS.MYTHETECH.COM/SMOKE-TEST")]
     [InlineData("HTTPS://DOCS.MYTHETECH.COM/SMOKE-TEST")]
-    public void OpenUrl_ValidScheme_DoesNotThrowArgumentException(string url)
+    public void ThrowIfNotAllowed_AcceptsHttpAndHttps(string url)
     {
-        // These will attempt to launch a browser, so we just verify no ArgumentException.
-        // Process.Start may throw on CI without a desktop, so we catch non-argument exceptions.
-        try
-        {
-            Opener.OpenUrl(url);
-        }
-        catch (Exception ex) when (ex is not ArgumentException)
-        {
-            // Expected on headless environments
-        }
+        // Not OpenUrl, which would start the machine's browser.
+        Opener.ThrowIfNotAllowed(url);
     }
 
     [Fact]
