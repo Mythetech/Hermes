@@ -25,6 +25,7 @@ internal sealed class WindowsMenuBackend : IMenuBackend
 
     // Accelerator table management
     private readonly List<ACCEL> _accelerators = new();
+    private readonly Dictionary<uint, string> _acceleratorByItemId = new();
     private HACCEL _hAccelTable;
     private bool _accelTableDirty;
     private readonly bool _useNativeMenu;
@@ -43,6 +44,8 @@ internal sealed class WindowsMenuBackend : IMenuBackend
             return _hAccelTable;
         }
     }
+
+    internal HMENU MenuBar => _hMenuBar;
 
     internal WindowsMenuBackend(HWND hwnd, bool useNativeMenu = true)
     {
@@ -129,7 +132,7 @@ internal sealed class WindowsMenuBackend : IMenuBackend
 
     public void InsertItem(string menuLabel, string afterItemId, string itemId, string itemLabel, string? accelerator = null)
     {
-        if (!_menusByLabel.TryGetValue(menuLabel, out var hMenu))
+        if (!_menusByLabel.TryGetValue(menuLabel, out var hMenu) && !_submenusByPath.TryGetValue(menuLabel, out hMenu))
             throw new ArgumentException($"Menu '{menuLabel}' not found", nameof(menuLabel));
 
         if (!_itemIdByCommandId.TryGetValue(afterItemId, out var afterId))
@@ -155,15 +158,13 @@ internal sealed class WindowsMenuBackend : IMenuBackend
 
     public void RemoveItem(string menuLabel, string itemId)
     {
-        if (!_menusByLabel.TryGetValue(menuLabel, out var hMenu))
-            return;
-
         if (!_itemIdByCommandId.TryGetValue(itemId, out var id))
             return;
 
-        PInvoke.RemoveMenu(hMenu, id, MENU_ITEM_FLAGS.MF_BYCOMMAND);
+        PInvoke.RemoveMenu(_hMenuBar, id, MENU_ITEM_FLAGS.MF_BYCOMMAND);
         _itemIdByCommandId.Remove(itemId);
         _commandIdByItemId.Remove(id);
+        RemoveAccelerator(id);
 
         if (_useNativeMenu) PInvoke.DrawMenuBar(_hwnd);
     }
@@ -177,60 +178,47 @@ internal sealed class WindowsMenuBackend : IMenuBackend
         if (_useNativeMenu) PInvoke.DrawMenuBar(_hwnd);
     }
 
+    // Items are addressed by command through the menu bar, which finds them in submenus and the app menu too.
     public void SetItemEnabled(string menuLabel, string itemId, bool enabled)
     {
-        if (!_menusByLabel.TryGetValue(menuLabel, out var hMenu))
-            return;
         if (!_itemIdByCommandId.TryGetValue(itemId, out var id))
             return;
 
         var flags = enabled ? MENU_ITEM_FLAGS.MF_ENABLED : MENU_ITEM_FLAGS.MF_GRAYED;
-        PInvoke.EnableMenuItem(hMenu, id, MENU_ITEM_FLAGS.MF_BYCOMMAND | flags);
+        PInvoke.EnableMenuItem(_hMenuBar, id, MENU_ITEM_FLAGS.MF_BYCOMMAND | flags);
     }
 
     public void SetItemChecked(string menuLabel, string itemId, bool isChecked)
     {
-        if (!_menusByLabel.TryGetValue(menuLabel, out var hMenu))
-            return;
         if (!_itemIdByCommandId.TryGetValue(itemId, out var id))
             return;
 
         var flags = isChecked ? MENU_ITEM_FLAGS.MF_CHECKED : MENU_ITEM_FLAGS.MF_UNCHECKED;
-        PInvoke.CheckMenuItem(hMenu, id, (uint)(MENU_ITEM_FLAGS.MF_BYCOMMAND | flags));
+        PInvoke.CheckMenuItem(_hMenuBar, id, (uint)(MENU_ITEM_FLAGS.MF_BYCOMMAND | flags));
     }
 
     public void SetItemLabel(string menuLabel, string itemId, string label)
     {
-        if (!_menusByLabel.TryGetValue(menuLabel, out var hMenu))
-            return;
         if (!_itemIdByCommandId.TryGetValue(itemId, out var id))
             return;
 
-        PInvoke.ModifyMenu(hMenu, id, MENU_ITEM_FLAGS.MF_BYCOMMAND | MENU_ITEM_FLAGS.MF_STRING,
-            id, label);
-        if (_useNativeMenu) PInvoke.DrawMenuBar(_hwnd);
+        // A label with a tab already names the shortcut to show.
+        SetItemText(id, label.Contains('\t') ? label : FormatLabelWithAccelerator(label, _acceleratorByItemId.GetValueOrDefault(id)));
     }
 
     public void SetItemAccelerator(string menuLabel, string itemId, string accelerator)
     {
-        if (!_menusByLabel.TryGetValue(menuLabel, out var hMenu))
-            return;
-        if (!_itemIdByCommandId.TryGetValue(itemId, out var id))
+        if (!_itemIdByCommandId.TryGetValue(itemId, out var id) || GetItemLabel(_hMenuBar, id) is not { } current)
             return;
 
-        var currentLabel = GetItemLabel(hMenu, id);
-        if (currentLabel is null) return;
-
-        var baseLabel = currentLabel.Split('\t')[0];
-        var newLabel = FormatLabelWithAccelerator(baseLabel, accelerator);
-
-        PInvoke.ModifyMenu(hMenu, id, MENU_ITEM_FLAGS.MF_BYCOMMAND | MENU_ITEM_FLAGS.MF_STRING,
-            id, newLabel);
-
-        _accelerators.RemoveAll(a => a.cmd == id);
-        _accelTableDirty = true;
+        RemoveAccelerator(id);
         RegisterAccelerator(id, accelerator);
+        SetItemText(id, FormatLabelWithAccelerator(current.Split('\t')[0], accelerator));
+    }
 
+    private void SetItemText(uint id, string text)
+    {
+        WindowsMenuText.Set(_hMenuBar, id, text);
         if (_useNativeMenu) PInvoke.DrawMenuBar(_hwnd);
     }
 
@@ -343,17 +331,7 @@ internal sealed class WindowsMenuBackend : IMenuBackend
         if (_useNativeMenu) PInvoke.DrawMenuBar(_hwnd);
     }
 
-    public void RemoveAppMenuItem(string itemId)
-    {
-        if (!_appMenu.HasValue) return;
-        if (!_itemIdByCommandId.TryGetValue(itemId, out var id)) return;
-
-        PInvoke.RemoveMenu(_appMenu.Value, id, MENU_ITEM_FLAGS.MF_BYCOMMAND);
-        _itemIdByCommandId.Remove(itemId);
-        _commandIdByItemId.Remove(id);
-
-        if (_useNativeMenu) PInvoke.DrawMenuBar(_hwnd);
-    }
+    public void RemoveAppMenuItem(string itemId) => RemoveItem(AppName, itemId);
 
     #endregion
 
@@ -468,12 +446,20 @@ internal sealed class WindowsMenuBackend : IMenuBackend
 
     private void RegisterAccelerator(uint menuId, string accelerator)
     {
+        _acceleratorByItemId[menuId] = accelerator;
         var accel = ParseAccelerator(accelerator, menuId);
         if (accel.HasValue)
         {
             _accelerators.Add(accel.Value);
             _accelTableDirty = true;
         }
+    }
+
+    private void RemoveAccelerator(uint menuId)
+    {
+        _acceleratorByItemId.Remove(menuId);
+        if (_accelerators.RemoveAll(a => a.cmd == menuId) > 0)
+            _accelTableDirty = true;
     }
 
     private void RebuildAccelTable()
