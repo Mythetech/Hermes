@@ -6,7 +6,7 @@ namespace Hermes.Tests;
 
 public class MenuShortcutKeysTests
 {
-    private const uint Delete = 0x2E, F5 = 0x74;
+    private const uint Backspace = 0x08, Left = 0x25, Insert = 0x2D, Delete = 0x2E, F5 = 0x74;
 
     [Theory]
     [InlineData('S', true, false, false, true)]
@@ -18,6 +18,9 @@ public class MenuShortcutKeysTests
     [InlineData('C', true, true, false, true)]
     [InlineData('C', true, false, true, true)]
     [InlineData(Delete, false, false, false, false)]
+    [InlineData(Backspace, true, false, false, false)]
+    [InlineData(Left, true, true, false, false)]
+    [InlineData(Insert, true, false, false, false)]
     [InlineData('S', false, false, false, false)]
     public void GoToMenu_LeavesTypingAndEditingToThePage(uint key, bool control, bool shift, bool alt, bool expected) =>
         Assert.Equal(expected, MenuShortcutKeys.GoToMenu(key, control, shift, alt));

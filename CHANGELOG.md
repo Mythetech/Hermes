@@ -14,7 +14,8 @@ All notable changes to this project will be documented in this file.
 ### Fixed
 
 - Windows: the page has the keyboard when the app's window comes back to the front, such as after Alt+Tab or a dialog, and when it first opens. Keys went nowhere until a click in the page
-- Windows: the shortcuts of a native menu bar work while the page has the keyboard. They stopped at the first click in the page. The page keeps the editing shortcuts, such as Ctrl+C and Ctrl+Z
+- Windows: the shortcuts of a native menu bar work while the page has the keyboard. They stopped at the first click in the page. The page no longer receives a key that is an enabled menu item's shortcut, so a handler of its own for the same key stops running. It keeps the editing keys, such as Ctrl+C and Ctrl+Z, characters typed with AltGr, and keys without Ctrl or Alt other than the function keys
+- Windows: changing a menu item's `Accelerator` changes the key that runs it. Only the text in the menu changed
 - Windows: a tray icon configured before `Show()`, the documented order, shows its icon, tooltip and menu. It showed the generic application icon with no tooltip, and a right-click did nothing. Hiding and showing the icon again keeps all three, and `.png` icons work as documented
 - Linux: an Open or Save dialog with a file filter shows the files that match it. The filters' patterns never reached GTK, so the dialog showed folders only. Upper and lower case extensions both match, as on Windows and macOS, and `sln`, `.sln` and `*.sln` mean the same
 - Linux: the close button in `HermesTitleBar` asks the `OnCloseRequested` handler and raises `Closing`. It destroyed the window without either

@@ -226,6 +226,11 @@ internal sealed class WindowsMenuBackend : IMenuBackend
 
         PInvoke.ModifyMenu(hMenu, id, MENU_ITEM_FLAGS.MF_BYCOMMAND | MENU_ITEM_FLAGS.MF_STRING,
             id, newLabel);
+
+        _accelerators.RemoveAll(a => a.cmd == id);
+        _accelTableDirty = true;
+        RegisterAccelerator(id, accelerator);
+
         if (_useNativeMenu) PInvoke.DrawMenuBar(_hwnd);
     }
 
