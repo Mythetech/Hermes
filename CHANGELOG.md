@@ -13,6 +13,7 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- Linux: an Open or Save dialog with a file filter shows the files that match it. The filters never reached GTK, so the dialog showed folders only. Upper and lower case extensions both match, as on Windows and macOS, and `sln`, `.sln` and `*.sln` mean the same
 - Linux: the close button in `HermesTitleBar` asks the `OnCloseRequested` handler and raises `Closing`. It destroyed the window without either
 - macOS: `Closing` is raised for a close that an `OnCloseRequested` handler allowed
 - An app whose WebView process crashed can be closed when it has an `OnCloseRequested` handler. The page that would show the prompt is gone, so the handler is no longer asked until the app registers one again

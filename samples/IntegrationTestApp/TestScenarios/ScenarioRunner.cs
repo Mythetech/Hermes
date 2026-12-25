@@ -118,6 +118,9 @@ public sealed class ScenarioRunner : IDisposable
         if (OperatingSystem.IsWindows())
             await RunProbeAsync("reload-key", ReloadKeyProbe.RunAsync);
 
+        if (OperatingSystem.IsLinux())
+            await RunProbeAsync("dialog-filter", DialogFilterProbe.RunAsync);
+
         await RunProbeAsync("close-request-refused", CloseRequestProbe.RefuseAsync);
 
         // Print summary
