@@ -17,6 +17,7 @@ All notable changes to this project will be documented in this file.
 - Windows: the shortcuts of a native menu bar work while the page has the keyboard. They stopped at the first click in the page. The page keeps the editing shortcuts, such as Ctrl+C and Ctrl+Z
 - Windows: a tray icon configured before `Show()`, the documented order, shows its icon, tooltip and menu. It showed the generic application icon with no tooltip, and a right-click did nothing. Hiding and showing the icon again keeps all three, and `.png` icons work as documented
 - Linux: an Open or Save dialog with a file filter shows the files that match it. The filters' patterns never reached GTK, so the dialog showed folders only. Upper and lower case extensions both match, as on Windows and macOS, and `sln`, `.sln` and `*.sln` mean the same
+- Linux: work sent to the UI thread, such as Blazor renders, `Invoke` and messages to the page, runs while the page sends many messages. It waited until the page fell silent, so an app under a steady stream of them could stop updating
 - Linux: the close button in `HermesTitleBar` asks the `OnCloseRequested` handler and raises `Closing`. It destroyed the window without either
 - macOS: `Closing` is raised for a close that an `OnCloseRequested` handler allowed
 - An app whose WebView process crashed can be closed when it has an `OnCloseRequested` handler. The page that would show the prompt is gone, so the handler is no longer asked until the app registers one again

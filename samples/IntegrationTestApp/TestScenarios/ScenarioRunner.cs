@@ -124,7 +124,10 @@ public sealed class ScenarioRunner : IDisposable
         }
 
         if (OperatingSystem.IsLinux())
+        {
             await RunProbeAsync("dialog-filter", DialogFilterProbe.RunAsync);
+            await RunProbeAsync("busy-page", BusyPageProbe.RunAsync);
+        }
 
         await RunProbeAsync("close-request-refused", CloseRequestProbe.RefuseAsync);
 
