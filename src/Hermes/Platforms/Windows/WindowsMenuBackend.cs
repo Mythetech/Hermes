@@ -202,6 +202,8 @@ internal sealed class WindowsMenuBackend : IMenuBackend
         if (!_itemIdByCommandId.TryGetValue(itemId, out var id))
             return;
 
+        label ??= string.Empty;
+
         // A label with a tab already names the shortcut to show.
         SetItemText(id, label.Contains('\t') ? label : FormatLabelWithAccelerator(label, _acceleratorByItemId.GetValueOrDefault(id)));
     }
