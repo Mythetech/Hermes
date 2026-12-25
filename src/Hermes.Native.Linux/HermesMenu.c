@@ -78,6 +78,80 @@ static guint parse_accelerator(const char* accelerator, GdkModifierType* mods) {
     return key;
 }
 
+#define ACCEL_GROUP_DATA "hermes-accel-group"
+#define ACCEL_KEY_DATA "hermes-accel-key"
+#define ACCEL_MODS_DATA "hermes-accel-mods"
+
+// Gives the item this shortcut in place of the one it has. NULL or an empty string leaves it without one.
+static void set_item_accelerator(HermesMenu* hm, GtkWidget* menuItem, const char* accelerator) {
+    if (!hm->window) return;
+
+    GObject* item = G_OBJECT(menuItem);
+    GtkAccelGroup* oldGroup = g_object_get_data(item, ACCEL_GROUP_DATA);
+    if (oldGroup) {
+        gtk_widget_remove_accelerator(menuItem, oldGroup,
+                                      GPOINTER_TO_UINT(g_object_get_data(item, ACCEL_KEY_DATA)),
+                                      GPOINTER_TO_UINT(g_object_get_data(item, ACCEL_MODS_DATA)));
+        gtk_window_remove_accel_group(GTK_WINDOW(hm->window), oldGroup);
+        g_object_set_data(item, ACCEL_GROUP_DATA, NULL);
+    }
+
+    GdkModifierType mods;
+    guint key = parse_accelerator(accelerator, &mods);
+    if (!key) return;
+
+    GtkAccelGroup* accelGroup = gtk_accel_group_new();
+    gtk_window_add_accel_group(GTK_WINDOW(hm->window), accelGroup);
+    gtk_widget_add_accelerator(menuItem, "activate", accelGroup, key, mods, GTK_ACCEL_VISIBLE);
+    g_object_set_data_full(item, ACCEL_GROUP_DATA, accelGroup, g_object_unref);
+    g_object_set_data(item, ACCEL_KEY_DATA, GUINT_TO_POINTER(key));
+    g_object_set_data(item, ACCEL_MODS_DATA, GUINT_TO_POINTER(mods));
+}
+
+// Removing a menu destroys the items and submenus in it, so the tables follow the widgets.
+static void on_menu_item_destroyed(GtkWidget* menuItem, gpointer user_data) {
+    MenuItemData* data = (MenuItemData*)user_data;
+    set_item_accelerator(data->menu, menuItem, NULL);
+    if (g_hash_table_lookup(data->menu->menuItems, data->itemId) == menuItem) {
+        g_hash_table_remove(data->menu->menuItems, data->itemId);
+    }
+}
+
+static gboolean is_menu(gpointer path, gpointer menu, gpointer destroyed) {
+    return menu == destroyed;
+}
+
+static void on_menu_destroyed(GtkWidget* menu, gpointer user_data) {
+    HermesMenu* hm = (HermesMenu*)user_data;
+    g_hash_table_foreach_remove(hm->menus, is_menu, menu);
+}
+
+static GtkWidget* new_menu_item(HermesMenu* hm, const char* itemId, const char* label, const char* accelerator) {
+    GtkWidget* menuItem = gtk_menu_item_new_with_label(label);
+    set_item_accelerator(hm, menuItem, accelerator);
+
+    MenuItemData* data = g_new0(MenuItemData, 1);
+    data->menu = hm;
+    data->itemId = g_strdup(itemId);
+    g_signal_connect(menuItem, "destroy", G_CALLBACK(on_menu_item_destroyed), data);
+    g_signal_connect_data(menuItem, "activate", G_CALLBACK(on_menu_item_activate),
+                          data, (GClosureNotify)menu_item_data_free, 0);
+
+    g_hash_table_insert(hm->menuItems, g_strdup(itemId), menuItem);
+    return menuItem;
+}
+
+// Returns the item that opens the new menu.
+static GtkWidget* new_menu(HermesMenu* hm, const char* path, const char* label) {
+    GtkWidget* menuItem = gtk_menu_item_new_with_label(label);
+    GtkWidget* menu = gtk_menu_new();
+    gtk_menu_item_set_submenu(GTK_MENU_ITEM(menuItem), menu);
+    g_signal_connect(menu, "destroy", G_CALLBACK(on_menu_destroyed), hm);
+
+    g_hash_table_insert(hm->menus, g_strdup(path), menu);
+    return menuItem;
+}
+
 // The menu bar is packed into the window, so closing the window destroys it and every item the tables
 // point at. Forgetting them here is what keeps a later menu call, or hermes_menu_destroy, off the freed
 // widgets.
@@ -87,11 +161,11 @@ static void on_menu_bar_destroyed(GtkWidget* widget, gpointer user_data) {
     hm->window = NULL;
     hm->container = NULL;
     g_hash_table_remove_all(hm->menuItems);
-    g_hash_table_remove_all(hm->topLevelMenus);
+    g_hash_table_remove_all(hm->menus);
 }
 
-static GtkWidget* find_menu_by_label(HermesMenu* hm, const char* label) {
-    return g_hash_table_lookup(hm->topLevelMenus, label);
+static GtkWidget* find_menu(HermesMenu* hm, const char* path) {
+    return g_hash_table_lookup(hm->menus, path);
 }
 
 static GtkWidget* find_menu_item_by_id(HermesMenu* hm, const char* itemId) {
@@ -108,7 +182,7 @@ HermesMenu* hermes_menu_new(GtkWidget* window, GtkWidget* container, MenuItemCal
     hm->container = container;
     hm->callback = callback;
     hm->menuItems = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
-    hm->topLevelMenus = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
+    hm->menus = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
 
     // Create menu bar
     hm->menuBar = gtk_menu_bar_new();
@@ -129,7 +203,7 @@ void hermes_menu_destroy(HermesMenu* hm) {
     }
 
     g_hash_table_destroy(hm->menuItems);
-    g_hash_table_destroy(hm->topLevelMenus);
+    g_hash_table_destroy(hm->menus);
 
     g_free(hm);
 }
@@ -161,12 +235,9 @@ void Hermes_Menu_AddMenu(void* menu, const char* label, int insertIndex) {
     if (!hm || !hm->menuBar || !label) return;
 
     // Check if menu already exists
-    if (find_menu_by_label(hm, label)) return;
+    if (find_menu(hm, label)) return;
 
-    // Create menu item for menu bar
-    GtkWidget* menuItem = gtk_menu_item_new_with_label(label);
-    GtkWidget* subMenu = gtk_menu_new();
-    gtk_menu_item_set_submenu(GTK_MENU_ITEM(menuItem), subMenu);
+    GtkWidget* menuItem = new_menu(hm, label, label);
 
     // Add to menu bar
     if (insertIndex < 0) {
@@ -176,24 +247,16 @@ void Hermes_Menu_AddMenu(void* menu, const char* label, int insertIndex) {
     }
 
     gtk_widget_show(menuItem);
-
-    // Store reference
-    g_hash_table_insert(hm->topLevelMenus, g_strdup(label), subMenu);
 }
 
 void Hermes_Menu_RemoveMenu(void* menu, const char* label) {
     HermesMenu* hm = (HermesMenu*)menu;
     if (!hm || !label) return;
 
-    GtkWidget* subMenu = find_menu_by_label(hm, label);
+    GtkWidget* subMenu = find_menu(hm, label);
     if (!subMenu) return;
 
-    GtkWidget* menuItem = gtk_widget_get_parent(subMenu);
-    if (menuItem) {
-        gtk_widget_destroy(menuItem);
-    }
-
-    g_hash_table_remove(hm->topLevelMenus, label);
+    gtk_widget_destroy(gtk_menu_get_attach_widget(GTK_MENU(subMenu)));
 }
 
 void Hermes_Menu_AddItem(void* menu, const char* menuLabel, const char* itemId,
@@ -201,36 +264,12 @@ void Hermes_Menu_AddItem(void* menu, const char* menuLabel, const char* itemId,
     HermesMenu* hm = (HermesMenu*)menu;
     if (!hm || !hm->menuBar || !menuLabel || !itemId || !itemLabel) return;
 
-    GtkWidget* subMenu = find_menu_by_label(hm, menuLabel);
+    GtkWidget* subMenu = find_menu(hm, menuLabel);
     if (!subMenu) return;
 
-    // Create menu item
-    GtkWidget* menuItem = gtk_menu_item_new_with_label(itemLabel);
-
-    // Set accelerator
-    if (accelerator && accelerator[0]) {
-        GdkModifierType mods;
-        guint key = parse_accelerator(accelerator, &mods);
-        if (key) {
-            GtkAccelGroup* accelGroup = gtk_accel_group_new();
-            gtk_window_add_accel_group(GTK_WINDOW(hm->window), accelGroup);
-            gtk_widget_add_accelerator(menuItem, "activate", accelGroup,
-                                        key, mods, GTK_ACCEL_VISIBLE);
-        }
-    }
-
-    // Create data for callback
-    MenuItemData* data = g_new0(MenuItemData, 1);
-    data->menu = hm;
-    data->itemId = g_strdup(itemId);
-    g_signal_connect_data(menuItem, "activate", G_CALLBACK(on_menu_item_activate),
-                          data, (GClosureNotify)menu_item_data_free, 0);
-
+    GtkWidget* menuItem = new_menu_item(hm, itemId, itemLabel, accelerator);
     gtk_menu_shell_append(GTK_MENU_SHELL(subMenu), menuItem);
     gtk_widget_show(menuItem);
-
-    // Store reference
-    g_hash_table_insert(hm->menuItems, g_strdup(itemId), menuItem);
 }
 
 void Hermes_Menu_InsertItem(void* menu, const char* menuLabel, const char* afterItemId,
@@ -238,7 +277,7 @@ void Hermes_Menu_InsertItem(void* menu, const char* menuLabel, const char* after
     HermesMenu* hm = (HermesMenu*)menu;
     if (!hm || !hm->menuBar || !menuLabel || !itemId || !itemLabel) return;
 
-    GtkWidget* subMenu = find_menu_by_label(hm, menuLabel);
+    GtkWidget* subMenu = find_menu(hm, menuLabel);
     if (!subMenu) return;
 
     // Find position of afterItemId
@@ -252,28 +291,7 @@ void Hermes_Menu_InsertItem(void* menu, const char* menuLabel, const char* after
         }
     }
 
-    // Create menu item
-    GtkWidget* menuItem = gtk_menu_item_new_with_label(itemLabel);
-
-    // Set accelerator
-    if (accelerator && accelerator[0]) {
-        GdkModifierType mods;
-        guint key = parse_accelerator(accelerator, &mods);
-        if (key) {
-            GtkAccelGroup* accelGroup = gtk_accel_group_new();
-            gtk_window_add_accel_group(GTK_WINDOW(hm->window), accelGroup);
-            gtk_widget_add_accelerator(menuItem, "activate", accelGroup,
-                                        key, mods, GTK_ACCEL_VISIBLE);
-        }
-    }
-
-    // Create data for callback
-    MenuItemData* data = g_new0(MenuItemData, 1);
-    data->menu = hm;
-    data->itemId = g_strdup(itemId);
-    g_signal_connect_data(menuItem, "activate", G_CALLBACK(on_menu_item_activate),
-                          data, (GClosureNotify)menu_item_data_free, 0);
-
+    GtkWidget* menuItem = new_menu_item(hm, itemId, itemLabel, accelerator);
     if (position >= 0) {
         gtk_menu_shell_insert(GTK_MENU_SHELL(subMenu), menuItem, position);
     } else {
@@ -281,7 +299,6 @@ void Hermes_Menu_InsertItem(void* menu, const char* menuLabel, const char* after
     }
 
     gtk_widget_show(menuItem);
-    g_hash_table_insert(hm->menuItems, g_strdup(itemId), menuItem);
 }
 
 void Hermes_Menu_RemoveItem(void* menu, const char* menuLabel, const char* itemId) {
@@ -291,7 +308,6 @@ void Hermes_Menu_RemoveItem(void* menu, const char* menuLabel, const char* itemI
     GtkWidget* menuItem = find_menu_item_by_id(hm, itemId);
     if (menuItem) {
         gtk_widget_destroy(menuItem);
-        g_hash_table_remove(hm->menuItems, itemId);
     }
 }
 
@@ -299,7 +315,7 @@ void Hermes_Menu_AddSeparator(void* menu, const char* menuLabel) {
     HermesMenu* hm = (HermesMenu*)menu;
     if (!hm || !menuLabel) return;
 
-    GtkWidget* subMenu = find_menu_by_label(hm, menuLabel);
+    GtkWidget* subMenu = find_menu(hm, menuLabel);
     if (!subMenu) return;
 
     GtkWidget* separator = gtk_separator_menu_item_new();
@@ -338,9 +354,13 @@ void Hermes_Menu_SetItemLabel(void* menu, const char* menuLabel, const char* ite
 }
 
 void Hermes_Menu_SetItemAccelerator(void* menu, const char* menuLabel, const char* itemId, const char* accelerator) {
-    // Note: Changing accelerators at runtime is complex in GTK
-    // This would require removing old accel and adding new one
-    // For now, this is a no-op - accelerators should be set at creation time
+    HermesMenu* hm = (HermesMenu*)menu;
+    if (!hm || !itemId) return;
+
+    GtkWidget* menuItem = find_menu_item_by_id(hm, itemId);
+    if (menuItem) {
+        set_item_accelerator(hm, menuItem, accelerator);
+    }
 }
 
 // ============================================================================
@@ -351,33 +371,22 @@ void Hermes_Menu_AddSubmenu(void* menu, const char* menuPath, const char* submen
     HermesMenu* hm = (HermesMenu*)menu;
     if (!hm || !menuPath || !submenuLabel) return;
 
-    // Find parent menu item
-    GtkWidget* parentItem = find_menu_item_by_id(hm, menuPath);
-    if (!parentItem) {
-        // Try to find by label in top-level menus
-        parentItem = find_menu_by_label(hm, menuPath);
-    }
-    if (!parentItem) return;
+    GtkWidget* parentMenu = find_menu(hm, menuPath);
+    if (!parentMenu) return;
 
-    // Create submenu
-    GtkWidget* menuItem = gtk_menu_item_new_with_label(submenuLabel);
-    GtkWidget* subMenu = gtk_menu_new();
-    gtk_menu_item_set_submenu(GTK_MENU_ITEM(menuItem), subMenu);
+    char* path = g_strdup_printf("%s/%s", menuPath, submenuLabel);
+    GtkWidget* menuItem = new_menu(hm, path, submenuLabel);
+    g_free(path);
 
-    GtkWidget* parentMenu = GTK_IS_MENU(parentItem) ? parentItem :
-                            gtk_menu_item_get_submenu(GTK_MENU_ITEM(parentItem));
-    if (parentMenu) {
-        gtk_menu_shell_append(GTK_MENU_SHELL(parentMenu), menuItem);
-        gtk_widget_show(menuItem);
-    }
+    gtk_menu_shell_append(GTK_MENU_SHELL(parentMenu), menuItem);
+    gtk_widget_show(menuItem);
 }
 
 void Hermes_Menu_AddSubmenuItem(void* menu, const char* menuPath, const char* itemId,
                                 const char* itemLabel, const char* accelerator) {
-    // Similar to AddItem but for nested submenus
-    // Implementation would follow the same pattern
+    Hermes_Menu_AddItem(menu, menuPath, itemId, itemLabel, accelerator);
 }
 
 void Hermes_Menu_AddSubmenuSeparator(void* menu, const char* menuPath) {
-    // Similar to AddSeparator but for nested submenus
+    Hermes_Menu_AddSeparator(menu, menuPath);
 }

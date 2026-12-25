@@ -127,6 +127,8 @@ public sealed class ScenarioRunner : IDisposable
         {
             await RunProbeAsync("dialog-filter", DialogFilterProbe.RunAsync);
             await RunProbeAsync("busy-page", BusyPageProbe.RunAsync);
+            await RunProbeAsync("menu-native-bar", LinuxMenuProbe.RunNativeBarAsync);
+            await RunProbeAsync("menu-custom-title-bar", LinuxMenuProbe.RunCustomTitleBarAsync);
         }
 
         await RunProbeAsync("close-request-refused", CloseRequestProbe.RefuseAsync);
