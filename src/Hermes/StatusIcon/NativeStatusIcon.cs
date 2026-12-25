@@ -26,8 +26,7 @@ public sealed class NativeStatusIcon : IDisposable
     public NativeTrayMenu? Menu => _menu;
 
     /// <summary>
-    /// The tooltip text displayed on hover.
-    /// Setting after <see cref="Show"/> has been called will update the backend immediately.
+    /// The tooltip text displayed on hover. It can be set before or after <see cref="Show"/>.
     /// </summary>
     public string? Tooltip
     {
@@ -35,7 +34,7 @@ public sealed class NativeStatusIcon : IDisposable
         set
         {
             _tooltip = value;
-            if (_initialized && value is not null)
+            if (value is not null)
                 _backend.SetTooltip(value);
         }
     }

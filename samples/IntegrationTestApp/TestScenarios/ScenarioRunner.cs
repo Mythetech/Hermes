@@ -119,6 +119,7 @@ public sealed class ScenarioRunner : IDisposable
         {
             await RunProbeAsync("reload-key", ReloadKeyProbe.RunAsync);
             await RunProbeAsync("window-switch-keyboard", WindowSwitchProbe.RunAsync);
+            await RunProbeAsync("tray-menu", TrayMenuProbe.RunAsync);
         }
 
         if (OperatingSystem.IsLinux())
