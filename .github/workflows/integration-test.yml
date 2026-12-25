@@ -91,7 +91,7 @@ jobs:
           # libnotify4 is not preinstalled on ubuntu-24.04 runners but Photino's
           # and PhotinoX's prebuilt native libraries (benchmark app smoke boot)
           # link against libnotify.so.4
-          sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev libsoup-3.0-dev cmake xvfb libnotify4 xclip xdotool
+          sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev libsoup-3.0-dev cmake xvfb libnotify4 xclip xdotool weston
 
       - name: Build Native Library (Linux)
         if: steps.check.outputs.skip != 'true' && matrix.os == 'ubuntu-latest'
@@ -396,6 +396,37 @@ jobs:
 
           echo ""
           echo "PASS: Integration tests completed successfully"
+
+      # Headless Weston offers no input seat, where GTK crashes on a clipboard write.
+      - name: Run Clipboard Test Without an Input Seat (Linux)
+        if: steps.check.outputs.skip != 'true' && runner.os == 'Linux'
+        shell: bash
+        run: |
+          export HERMES_INTEGRATION_TEST=1
+          export HERMES_INTEGRATION_TEST_EXIT=1
+          export HERMES_INTEGRATION_TEST_NO_SEAT=1
+          export HERMES_CI=1
+          export XDG_RUNTIME_DIR=$(mktemp -d)
+          export WAYLAND_DISPLAY=hermes-no-seat
+          export GDK_BACKEND=wayland
+
+          weston --backend=headless --socket=$WAYLAND_DISPLAY --idle-time=0 > weston.txt 2>&1 &
+          WESTON_PID=$!
+          for _ in {1..30}; do [[ -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" ]] && break; sleep 1; done
+
+          set +e
+          timeout 60s samples/IntegrationTestApp/bin/Release/net11.0/IntegrationTestApp > no-seat.txt 2>&1
+          EXIT_CODE=$?
+          set -e
+
+          kill $WESTON_PID 2>/dev/null || true
+          cat no-seat.txt
+
+          if [[ $EXIT_CODE -ne 0 ]] || ! grep -q "HERMES_TEST_PASS: clipboard-no-seat" no-seat.txt || ! grep -q "HERMES_TEARDOWN: PASSED" no-seat.txt; then
+            echo "FAIL: exit code $EXIT_CODE"
+            cat weston.txt
+            exit 1
+          fi
 
       # Smoke boot for the benchmark apps, reusing this job's toolchain and
       # native builds: a benchmark app that cannot reach ready fails the PR
