@@ -1,17 +1,18 @@
 // Copyright (c) Mythetech. Licensed under the MIT License.
 using System.Runtime.InteropServices;
 using Hermes;
+using Hermes.Menu;
 
 namespace IntegrationTestApp.TestScenarios;
 
 /// <summary>
 /// Proves that a new window's page has the keyboard without a click, and that the shortcuts of a native menu bar still
-/// reach the menu then, while the editing ones stay with the page.
+/// reach the menu then, while the editing ones and characters typed with AltGr stay with the page.
 /// </summary>
 public static partial class MenuShortcutProbe
 {
-    private const byte Control = 0x11;
-    private const uint KeyUp = 2;
+    private const byte Control = 0xA2, RightAlt = 0xA5;
+    private const uint Extended = 1, KeyUp = 2;
     private static readonly TimeSpan Wait = TimeSpan.FromSeconds(10);
 
     // The main window has a custom title bar, which has no native menu bar.
@@ -42,7 +43,7 @@ public static partial class MenuShortcutProbe
             {
                 if (message == "ready")
                     ready.TrySetResult();
-                else if (message != "Control")
+                else if (message is not ("Control" or "Alt" or "AltGraph"))
                     Record($"page:{message}");
             });
             window.Show();
@@ -50,7 +51,10 @@ public static partial class MenuShortcutProbe
             window.MenuBar.AddMenu("File", menu => menu
                 .AddItem("Save", "save", item => item.WithAccelerator("Ctrl+S"))
                 .AddItem("Locked", "locked", item => item.WithAccelerator("Ctrl+L").WithEnabled(false))
-                .AddItem("Copy", "copy", item => item.WithAccelerator("Ctrl+C")));
+                .AddItem("Copy", "copy", item => item.WithAccelerator("Ctrl+C"))
+                .AddItem("Export", "export", item => item.WithAccelerator("Ctrl+Alt+E"))
+                .AddItem("Rebound", "rebound", item => item.WithAccelerator("Ctrl+M")));
+            window.MenuBar["rebound"].Accelerator = Accelerator.Parse("Ctrl+B");
             SetForegroundWindow(FindWindowW(null, "Hermes menu probe"));
         });
 
@@ -63,13 +67,21 @@ public static partial class MenuShortcutProbe
             await PressAsync('S', control: true);
             await PressAsync('L', control: true);
             await PressAsync('C', control: true);
+            await PressAsync('M', control: true);
+            await PressAsync('B', control: true);
+
+            keybd_event(Control, 0, 0, 0);
+            keybd_event(RightAlt, 0, Extended, 0);
+            await PressAsync('E', control: false);
+            keybd_event(RightAlt, 0, Extended | KeyUp, 0);
+            keybd_event(Control, 0, KeyUp, 0);
         }
         finally
         {
             mainWindow.Invoke(window!.Dispose);
         }
 
-        const string expected = "page:k, menu:save, page:l, page:c";
+        const string expected = "page:k, menu:save, page:l, page:c, page:m, menu:rebound, page:e";
         lock (seen)
         {
             var got = string.Join(", ", seen);
