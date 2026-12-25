@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.5.4] - 2026-12-24
+
+### Fixed
+
+- Linux: work sent to the UI thread, such as Blazor renders, `Invoke` and messages to the page, runs while the page sends many messages. It waited until the page fell silent, so an app under a steady stream of them could stop updating
+
 ## [1.5.3] - 2026-12-24
 
 ### Changed

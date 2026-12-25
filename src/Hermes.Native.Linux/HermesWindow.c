@@ -1111,19 +1111,40 @@ void Hermes_Window_Invoke(void* window, InvokeCallback callback) {
     g_cond_clear(&ctx.cond);
 }
 
-static gboolean begin_invoke_callback(gpointer user_data) {
-    InvokeCallback callback = (InvokeCallback)user_data;
-    if (callback) {
-        callback();
+// About one frame.
+#define HERMES_INVOKE_MAX_WAIT_MS 16
+
+typedef struct {
+    InvokeCallback callback;
+    gboolean ran;
+    int sources;
+} PendingInvoke;
+
+static gboolean run_pending_invoke(gpointer user_data) {
+    PendingInvoke* pending = (PendingInvoke*)user_data;
+    if (!pending->ran) {
+        pending->ran = TRUE;
+        pending->callback();
     }
     return G_SOURCE_REMOVE;
+}
+
+static void release_pending_invoke(gpointer user_data) {
+    PendingInvoke* pending = (PendingInvoke*)user_data;
+    if (--pending->sources == 0) g_free(pending);
 }
 
 void Hermes_Window_BeginInvoke(void* window, InvokeCallback callback) {
     if (!callback) return;
 
+    PendingInvoke* pending = g_new0(PendingInvoke, 1);
+    pending->callback = callback;
+    pending->sources = 2;
+
+    // Idle lets drawing go first, but messages from a busy page would hold it back forever without the timeout.
     // Always deferred, even on the main thread: the managed invoke queue posts from inside its own drain.
-    g_idle_add(begin_invoke_callback, (gpointer)callback);
+    g_idle_add_full(G_PRIORITY_DEFAULT_IDLE, run_pending_invoke, pending, release_pending_invoke);
+    g_timeout_add_full(G_PRIORITY_DEFAULT, HERMES_INVOKE_MAX_WAIT_MS, run_pending_invoke, pending, release_pending_invoke);
 }
 
 // ============================================================================

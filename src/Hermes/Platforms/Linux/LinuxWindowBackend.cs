@@ -367,7 +367,7 @@ internal sealed class LinuxWindowBackend : IHermesWindowBackend
             PostDrain();
     }
 
-    // The native post only adds a GLib idle source, never inline and never reading the window, so it needs no lock against Dispose.
+    // The native post only adds GLib sources, never inline and never reading the window, so it needs no lock against Dispose.
     private void PostDrain()
     {
         GCHandle handle = default;
