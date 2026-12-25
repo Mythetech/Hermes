@@ -1,6 +1,6 @@
 {
   "name": "@mythetech/hermes-react",
-  "version": "1.5.4",
+  "version": "1.5.5",
   "description": "React hooks for Hermes desktop framework - useInvoke for C# interop",
   "type": "module",
   "main": "./dist/cjs/index.js",
