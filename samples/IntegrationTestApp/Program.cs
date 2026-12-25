@@ -106,7 +106,11 @@ public static class Program
                 // Wait for message loop to start pumping and WebView to begin initializing
                 // On Windows CI, WebView2 initialization can be slow
                 await Task.Delay(3000);
-                await runner.RunAllScenariosAsync();
+
+                if (Environment.GetEnvironmentVariable("HERMES_INTEGRATION_TEST_NO_SEAT") == "1")
+                    runner.RunNoSeatScenario();
+                else
+                    await runner.RunAllScenariosAsync();
             });
         }
 

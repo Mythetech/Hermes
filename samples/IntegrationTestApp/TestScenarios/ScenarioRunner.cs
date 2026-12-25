@@ -131,7 +131,43 @@ public sealed class ScenarioRunner : IDisposable
 
         await RunProbeAsync("close-request-refused", CloseRequestProbe.RefuseAsync);
 
-        // Print summary
+        Finish();
+    }
+
+    /// <summary>
+    /// Runs the one scenario that needs a Wayland server without a keyboard or pointer.
+    /// </summary>
+    public void RunNoSeatScenario()
+    {
+        const string testName = "clipboard-no-seat";
+        TestReporter.Start(testName);
+
+        try
+        {
+            var refused = false;
+            try
+            {
+                Clipboard.SetText("hermes");
+            }
+            catch (IOException)
+            {
+                refused = true;
+            }
+
+            _ = Clipboard.GetText();
+            Clipboard.Clear();
+            TestReporter.Assert(testName, refused, "The write did not throw");
+        }
+        catch (Exception ex)
+        {
+            TestReporter.Fail(testName, ex.Message);
+        }
+
+        Finish();
+    }
+
+    private void Finish()
+    {
         TestReporter.PrintSummary();
 
         // Auto-exit if in CI mode

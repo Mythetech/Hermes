@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Fixed
+
+- Linux: writing to the clipboard on a Wayland server that offers no input seat, as some headless ones do, throws an `IOException`. It crashed the app
+
 ## [1.5.4] - 2026-12-24
 
 ### Fixed

@@ -184,6 +184,12 @@ typedef struct {
 
 static gboolean write_work(gpointer data) {
     WriteCall* call = data;
+    GtkClipboard* clipboard = hermes_clipboard();
+    // GTK crashes on this write when a Wayland server has no seat (keyboard and pointer).
+    if (gdk_display_get_default_seat(gtk_clipboard_get_display(clipboard)) == NULL) {
+        return G_SOURCE_REMOVE;
+    }
+
     OwnedContents* owned = g_new0(OwnedContents, 1);
     owned->count = call->count;
     owned->entries = g_new0(GtkTargetEntry, call->count);
@@ -196,7 +202,6 @@ static gboolean write_work(gpointer data) {
         owned->lengths[i] = call->lengths[i];
     }
 
-    GtkClipboard* clipboard = hermes_clipboard();
     call->written = gtk_clipboard_set_with_data(clipboard, owned->entries, (guint)call->count, owned_get, owned_clear, owned);
     if (call->written) {
         // Lets a running clipboard manager keep the contents after the app exits.
