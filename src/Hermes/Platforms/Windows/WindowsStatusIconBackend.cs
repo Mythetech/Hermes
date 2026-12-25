@@ -142,6 +142,8 @@ internal sealed class WindowsStatusIconBackend : IStatusIconBackend
 
     #region Menu Item Operations
 
+    internal HMENU Menu => _hMenu;
+
     public void AddMenuItem(string itemId, string label)
     {
         var id = _nextMenuId++;
@@ -210,8 +212,7 @@ internal sealed class WindowsStatusIconBackend : IStatusIconBackend
         if (!_itemIdToMenuId.TryGetValue(itemId, out var id))
             return;
 
-        PInvoke.ModifyMenu(_hMenu, id, MENU_ITEM_FLAGS.MF_BYCOMMAND | MENU_ITEM_FLAGS.MF_STRING,
-            id, label);
+        WindowsMenuText.Set(_hMenu, id, label);
     }
 
     #endregion

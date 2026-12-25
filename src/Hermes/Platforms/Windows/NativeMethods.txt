@@ -61,7 +61,6 @@ GetSubMenu
 GetMenuItemCount
 EnableMenuItem
 CheckMenuItem
-ModifyMenuW
 GetMenuItemInfoW
 SetMenuItemInfoW
 TrackPopupMenu

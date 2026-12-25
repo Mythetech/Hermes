@@ -22,6 +22,8 @@ internal sealed class WindowsContextMenuBackend : IContextMenuBackend
 
     public event Action<string>? MenuItemClicked;
 
+    internal HMENU Menu => _hMenu;
+
     internal WindowsContextMenuBackend(HWND hwnd)
     {
         _hwnd = hwnd;
@@ -91,8 +93,7 @@ internal sealed class WindowsContextMenuBackend : IContextMenuBackend
         if (!_itemIdByCommandId.TryGetValue(itemId, out var id))
             return;
 
-        PInvoke.ModifyMenu(_hMenu, id, MENU_ITEM_FLAGS.MF_BYCOMMAND | MENU_ITEM_FLAGS.MF_STRING,
-            id, label);
+        WindowsMenuText.Set(_hMenu, id, label);
     }
 
     public void Show(int x, int y)
