@@ -13,8 +13,7 @@ internal sealed class MacDialogBackend : IDialogBackend
 {
     public string[]? ShowOpenFile(string title, string? defaultPath, bool multiSelect, DialogFilter[]? filters)
     {
-        var filterStrings = CreateFilterStrings(filters);
-        var filterPtr = MarshalStringArray(filterStrings, out int filterCount);
+        var filterPtr = MarshalStringArray(DialogFilterExtensions.ToMacExtensions(filters), out int filterCount);
 
         try
         {
@@ -43,6 +42,7 @@ internal sealed class MacDialogBackend : IDialogBackend
 
     public string? ShowSaveFile(string title, string? defaultPath, DialogFilter[]? filters, string? defaultFileName)
     {
+        // Passed as written: "*.txt" next to "*.*" limits nothing here, so a name with any extension can be saved.
         var filterStrings = CreateFilterStrings(filters);
         var filterPtr = MarshalStringArray(filterStrings, out int filterCount);
 

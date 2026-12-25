@@ -131,6 +131,9 @@ public sealed class ScenarioRunner : IDisposable
             await RunProbeAsync("menu-custom-title-bar", LinuxMenuProbe.RunCustomTitleBarAsync);
         }
 
+        if (OperatingSystem.IsMacOS())
+            await RunProbeAsync("dialog-filter", MacDialogFilterProbe.RunAsync);
+
         await RunProbeAsync("close-request-refused", CloseRequestProbe.RefuseAsync);
 
         Finish();

@@ -6,6 +6,7 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- macOS: in an Open dialog, a filter written as `*.dll` shows the same files as `dll`, and `*`, `*.*` and a filter without extensions show every file, as on Windows and Linux. `*.dll` and `*.*` were ignored, and `*` on its own matched no file. Save dialogs read filters as before
 - Linux: writing to the clipboard on a Wayland server that offers no input seat, as some headless ones do, throws an `IOException`. It crashed the app
 - Windows: a file dialog filter written as `.dll` or `*.dll` shows the same files as `dll`, and `*.*` shows every file, as on Linux. With `*.dll` the dialog hid `MyPlugin.dll`, and with `*.*` it hid files without an extension
 - Linux: changing a menu item's `Accelerator` changes the key that runs it and the text beside it, and clearing it leaves none. The old key kept working and stayed in the menu

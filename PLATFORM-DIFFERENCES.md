@@ -128,8 +128,9 @@ var filters = new[] {
 };
 ```
 
-- `txt` and `.txt` work on every platform. Windows and Linux read `*.txt` the same way, and show every file for `*` and `*.*`.
-- macOS ignores `*.txt` and `*.*`, and in an Open dialog a lone `*` matches no file.
+- `txt`, `.txt` and `*.txt` mean the same in an Open dialog on every platform, and `*` and `*.*` mean every file.
+- The macOS dialogs have no list of filters to pick from, so all of them apply together. An Open dialog with an "All Files" filter shows every file. macOS goes by the last extension and has no wildcards, so `tar.gz` shows every `.gz` file, and `xls*` every file.
+- A Save dialog on macOS reads only `txt` and `.txt`. It ignores `*.txt` and `*.*`, and with nothing else in the filters it accepts a name with any extension. Use `*.*` there, not a lone `*`.
 
 ---
 
