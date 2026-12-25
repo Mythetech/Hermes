@@ -123,10 +123,13 @@ window.external.receiveMessage(function(message) {
 ```csharp
 // Cross-platform filter format
 var filters = new[] {
-    ("Text Files", "*.txt"),
-    ("All Files", "*.*")
+    new DialogFilter("Text Files", ["txt", "md"]),
+    new DialogFilter("All Files", ["*.*"])
 };
 ```
+
+- `txt` and `.txt` work on every platform. Windows and Linux read `*.txt` the same way, and show every file for `*` and `*.*`.
+- macOS ignores `*.txt` and `*.*`, and in an Open dialog a lone `*` matches no file.
 
 ---
 

@@ -15,7 +15,7 @@ internal static class LinuxDialogFilters
 
     private static string ToPattern(string extension)
     {
-        var bare = extension.TrimStart('*', '.');
+        var bare = DialogFilterExtensions.ToBare(extension);
         return bare.Length == 0 ? "*" : "*." + string.Concat(bare.Select(MatchBothCases));
     }
 

@@ -7,6 +7,7 @@ All notable changes to this project will be documented in this file.
 ### Fixed
 
 - Linux: writing to the clipboard on a Wayland server that offers no input seat, as some headless ones do, throws an `IOException`. It crashed the app
+- Windows: a file dialog filter written as `.dll` or `*.dll` shows the same files as `dll`, and `*.*` shows every file, as on Linux. With `*.dll` the dialog hid `MyPlugin.dll`, and with `*.*` it hid files without an extension
 
 ## [1.5.5] - 2026-12-24
 
