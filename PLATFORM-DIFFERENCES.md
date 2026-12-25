@@ -66,7 +66,7 @@ Use platform-agnostic strings in your code. The framework translates them approp
 | Platform | Behavior |
 |----------|----------|
 | **macOS** | Accelerators are enforced by the OS. Pressing the shortcut triggers the menu item automatically. |
-| **Windows** | Hermes keeps an accelerator table for the menu bar. While the page has the keyboard, shortcuts with Ctrl or Alt and the function keys still go to a native menu bar, except the editing ones, such as Ctrl+C, which stay with the page. With a custom title bar the page gets every key, so bind shortcuts there. |
+| **Windows** | Hermes keeps an accelerator table for the menu bar. While the page has the keyboard, a key goes to the native menu bar when an enabled item has it as its shortcut and it uses Ctrl or Alt or is a function key. The page keeps Ctrl+A, C, V, X, Y and Z, Ctrl+Shift+V and Z, Ctrl with Backspace, Delete, Insert, Home, End or an arrow, and everything typed with AltGr (right Alt). Ctrl+Alt with the left Alt key still runs a menu item. With a custom title bar the page gets every key, so bind shortcuts there. |
 | **Linux** | Accelerators are handled via GTK AccelGroup. Should work automatically when properly configured. |
 
 ### Unhandled Key Presses (macOS)

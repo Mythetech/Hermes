@@ -662,6 +662,10 @@ internal sealed class WindowsWindowBackend : IHermesWindowBackend
 
     private LRESULT HandleCommand(WPARAM wParam)
     {
+        // A held shortcut would open its dialog again inside the first one, which has disabled this window.
+        if (!PInvoke.IsWindowEnabled(_hwnd))
+            return new LRESULT(0);
+
         uint menuId = (uint)(wParam.Value & 0xFFFF);
         _menuBackend?.HandleMenuCommand(menuId);
 
@@ -889,6 +893,10 @@ internal sealed class WindowsWindowBackend : IHermesWindowBackend
     private void SendShortcutToMenu(object? sender, CoreWebView2AcceleratorKeyPressedEventArgs e)
     {
         if (e.KeyEventKind is not (CoreWebView2KeyEventKind.KeyDown or CoreWebView2KeyEventKind.SystemKeyDown))
+            return;
+
+        // AltGr is reported as Ctrl and Alt together, and it types characters.
+        if (IsDown(VIRTUAL_KEY.VK_RMENU) && IsDown(VIRTUAL_KEY.VK_LCONTROL))
             return;
 
         var (control, shift, alt) = (IsDown(VIRTUAL_KEY.VK_CONTROL), IsDown(VIRTUAL_KEY.VK_SHIFT), IsDown(VIRTUAL_KEY.VK_MENU));
