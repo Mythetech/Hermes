@@ -360,6 +360,26 @@ internal sealed class WindowsMenuBackend : IMenuBackend
         }
     }
 
+    /// <summary>Finds the enabled item of the native menu bar that has this shortcut.</summary>
+    internal bool TryFindShortcut(uint virtualKey, bool control, bool shift, bool alt, out uint menuId)
+    {
+        var modifiers = ACCEL_VIRT_FLAGS.FVIRTKEY
+            | (control ? ACCEL_VIRT_FLAGS.FCONTROL : 0)
+            | (shift ? ACCEL_VIRT_FLAGS.FSHIFT : 0)
+            | (alt ? ACCEL_VIRT_FLAGS.FALT : 0);
+
+        menuId = _useNativeMenu
+            ? _accelerators.Find(a => a.key == virtualKey && a.fVirt == modifiers && IsEnabled(a.cmd)).cmd
+            : 0u;
+        return menuId != 0;
+    }
+
+    private bool IsEnabled(uint menuId)
+    {
+        var info = new MENUITEMINFOW { cbSize = (uint)Marshal.SizeOf<MENUITEMINFOW>(), fMask = MENU_ITEM_MASK.MIIM_STATE };
+        return PInvoke.GetMenuItemInfo(_hMenuBar, menuId, false, ref info) && (info.fState & MENU_ITEM_STATE.MFS_DISABLED) == 0;
+    }
+
     private static string FormatLabelWithAccelerator(string label, string? accelerator)
     {
         if (string.IsNullOrEmpty(accelerator))
