@@ -8,20 +8,19 @@ namespace Hermes.Platforms.Linux;
 [SupportedOSPlatform("linux")]
 internal sealed class LinuxMenuBackend : IMenuBackend
 {
-    private readonly IntPtr _windowHandle;
     private readonly IntPtr _menuHandle;
     private readonly LinuxWindowBackend _windowBackend;
     private readonly LinuxNativeDelegates.MenuItemCallback _menuCallback;
     private string? _appName;
 
-    // Maps normalized JS key combo (e.g. "ctrl+o") → itemId (e.g. "file.open")
-    private readonly Dictionary<string, string> _accelerators = new(StringComparer.Ordinal);
+    private const string NoShortcuts = "{}";
+    private readonly PageMenuShortcuts _shortcuts = new();
+    private string _pageShortcuts = NoShortcuts;
 
     public event Action<string>? MenuItemClicked;
 
     internal LinuxMenuBackend(IntPtr windowHandle, LinuxWindowBackend windowBackend)
     {
-        _windowHandle = windowHandle;
         _windowBackend = windowBackend;
 
         // Create callback and keep it alive for the menu's lifetime
@@ -60,6 +59,17 @@ internal sealed class LinuxMenuBackend : IMenuBackend
         }
     }
 
+    /// <summary>Changes the native menu and the shortcuts together, so the page never runs one the menu has lost.</summary>
+    private void Update(Action changeMenu, Action changeShortcuts)
+    {
+        RunOnGtkThread(() =>
+        {
+            changeMenu();
+            changeShortcuts();
+            SendShortcutsToPage();
+        });
+    }
+
     public void AddMenu(string label, int insertIndex = -1)
     {
         RunOnGtkThread(() => LinuxNative.MenuAddMenu(_menuHandle, label, insertIndex));
@@ -67,28 +77,30 @@ internal sealed class LinuxMenuBackend : IMenuBackend
 
     public void RemoveMenu(string label)
     {
-        RunOnGtkThread(() => LinuxNative.MenuRemoveMenu(_menuHandle, label));
+        Update(
+            () => LinuxNative.MenuRemoveMenu(_menuHandle, label),
+            () => _shortcuts.RemoveMenu(label));
     }
 
     public void AddItem(string menuLabel, string itemId, string itemLabel, string? accelerator = null)
     {
-        RunOnGtkThread(() => LinuxNative.MenuAddItem(_menuHandle, menuLabel, itemId, itemLabel, accelerator));
-        if (!string.IsNullOrEmpty(accelerator))
-            RegisterAccelerator(itemId, accelerator);
+        Update(
+            () => LinuxNative.MenuAddItem(_menuHandle, menuLabel, itemId, itemLabel, accelerator),
+            () => _shortcuts.Add(menuLabel, itemId, accelerator));
     }
 
     public void InsertItem(string menuLabel, string afterItemId, string itemId, string itemLabel, string? accelerator = null)
     {
-        RunOnGtkThread(() => LinuxNative.MenuInsertItem(_menuHandle, menuLabel, afterItemId, itemId, itemLabel, accelerator));
-        if (!string.IsNullOrEmpty(accelerator))
-            RegisterAccelerator(itemId, accelerator);
+        Update(
+            () => LinuxNative.MenuInsertItem(_menuHandle, menuLabel, afterItemId, itemId, itemLabel, accelerator),
+            () => _shortcuts.Add(menuLabel, itemId, accelerator));
     }
 
     public void RemoveItem(string menuLabel, string itemId)
     {
-        RunOnGtkThread(() => LinuxNative.MenuRemoveItem(_menuHandle, menuLabel, itemId));
-        var key = _accelerators.FirstOrDefault(kv => kv.Value == itemId).Key;
-        if (key is not null) _accelerators.Remove(key);
+        Update(
+            () => LinuxNative.MenuRemoveItem(_menuHandle, menuLabel, itemId),
+            () => _shortcuts.Remove(itemId));
     }
 
     public void AddSeparator(string menuLabel)
@@ -98,7 +110,9 @@ internal sealed class LinuxMenuBackend : IMenuBackend
 
     public void SetItemEnabled(string menuLabel, string itemId, bool enabled)
     {
-        RunOnGtkThread(() => LinuxNative.MenuSetItemEnabled(_menuHandle, menuLabel, itemId, enabled));
+        Update(
+            () => LinuxNative.MenuSetItemEnabled(_menuHandle, menuLabel, itemId, enabled),
+            () => _shortcuts.SetEnabled(itemId, enabled));
     }
 
     public void SetItemChecked(string menuLabel, string itemId, bool isChecked)
@@ -113,9 +127,9 @@ internal sealed class LinuxMenuBackend : IMenuBackend
 
     public void SetItemAccelerator(string menuLabel, string itemId, string accelerator)
     {
-        RunOnGtkThread(() => LinuxNative.MenuSetItemAccelerator(_menuHandle, menuLabel, itemId, accelerator));
-        RegisterAccelerator(itemId, accelerator);
-        InjectAcceleratorScript();
+        Update(
+            () => LinuxNative.MenuSetItemAccelerator(_menuHandle, menuLabel, itemId, accelerator),
+            () => _shortcuts.SetAccelerator(itemId, accelerator));
     }
 
     #region Submenu Operations
@@ -127,9 +141,9 @@ internal sealed class LinuxMenuBackend : IMenuBackend
 
     public void AddSubmenuItem(string menuPath, string itemId, string itemLabel, string? accelerator = null)
     {
-        RunOnGtkThread(() => LinuxNative.MenuAddSubmenuItem(_menuHandle, menuPath, itemId, itemLabel, accelerator));
-        if (!string.IsNullOrEmpty(accelerator))
-            RegisterAccelerator(itemId, accelerator);
+        Update(
+            () => LinuxNative.MenuAddSubmenuItem(_menuHandle, menuPath, itemId, itemLabel, accelerator),
+            () => _shortcuts.Add(menuPath, itemId, accelerator));
     }
 
     public void AddSubmenuSeparator(string menuPath)
@@ -150,9 +164,9 @@ internal sealed class LinuxMenuBackend : IMenuBackend
         EnsureAppMenu();
 
         // Add item to the app menu
-        RunOnGtkThread(() => LinuxNative.MenuAddItem(_menuHandle, AppName, itemId, itemLabel, accelerator));
-        if (!string.IsNullOrEmpty(accelerator))
-            RegisterAccelerator(itemId, accelerator);
+        Update(
+            () => LinuxNative.MenuAddItem(_menuHandle, AppName, itemId, itemLabel, accelerator),
+            () => _shortcuts.Add(AppName, itemId, accelerator));
     }
 
     public void AddAppMenuSeparator(string? position = null)
@@ -161,10 +175,7 @@ internal sealed class LinuxMenuBackend : IMenuBackend
         RunOnGtkThread(() => LinuxNative.MenuAddSeparator(_menuHandle, AppName));
     }
 
-    public void RemoveAppMenuItem(string itemId)
-    {
-        RunOnGtkThread(() => LinuxNative.MenuRemoveItem(_menuHandle, AppName, itemId));
-    }
+    public void RemoveAppMenuItem(string itemId) => RemoveItem(AppName, itemId);
 
     private bool _appMenuCreated;
 
@@ -187,84 +198,30 @@ internal sealed class LinuxMenuBackend : IMenuBackend
 
     internal void HandleAcceleratorMessage(string itemId)
     {
-        if (!string.IsNullOrEmpty(itemId))
+        if (_shortcuts.CanRun(itemId))
             MenuItemClicked?.Invoke(itemId);
     }
 
     private void OnPageLoaded()
     {
-        if (_accelerators.Count > 0)
-            InjectAcceleratorScript();
+        _pageShortcuts = NoShortcuts;
+        SendShortcutsToPage();
     }
 
-    private void RegisterAccelerator(string itemId, string accelerator)
+    private void SendShortcutsToPage()
     {
-        var normalized = NormalizeAccelerator(accelerator);
-        if (normalized is not null)
-            _accelerators[normalized] = itemId;
-    }
+        // A page asks for them when it has loaded.
+        if (!_windowBackend.IsPageLoaded)
+            return;
 
-    private static string? NormalizeAccelerator(string accelerator)
-    {
-        if (string.IsNullOrEmpty(accelerator)) return null;
+        var shortcuts = _shortcuts.ToJson();
+        if (shortcuts == _pageShortcuts)
+            return;
 
-        var sb = new System.Text.StringBuilder();
-        var parts = accelerator.Split('+');
-        string? keyPart = null;
-
-        foreach (var part in parts)
-        {
-            var lower = part.ToLowerInvariant();
-            switch (lower)
-            {
-                case "ctrl":
-                case "control": sb.Append("ctrl+"); break;
-                case "alt":     sb.Append("alt+"); break;
-                case "shift":   sb.Append("shift+"); break;
-                default:
-                    // Empty string from splitting "Ctrl++" means literal '+' key
-                    keyPart = string.IsNullOrEmpty(part) ? "+" : lower switch
-                    {
-                        "space"     => "space",
-                        "enter"     => "enter",
-                        "return"    => "enter",
-                        "escape"    => "escape",
-                        "esc"       => "escape",
-                        "delete"    => "delete",
-                        "del"       => "delete",
-                        "backspace" => "backspace",
-                        "tab"       => "tab",
-                        _ => lower
-                    };
-                    break;
-            }
-        }
-
-        if (keyPart is null) return null;
-        sb.Append(keyPart);
-        return sb.ToString();
-    }
-
-    private void InjectAcceleratorScript()
-    {
-        var sb = new System.Text.StringBuilder("{");
-        bool first = true;
-        foreach (var (key, id) in _accelerators)
-        {
-            if (!first) sb.Append(',');
-            first = false;
-            sb.Append('"');
-            sb.Append(key.Replace("\\", "\\\\").Replace("\"", "\\\""));
-            sb.Append("\":\"");
-            sb.Append(id.Replace("\\", "\\\\").Replace("\"", "\\\""));
-            sb.Append('"');
-        }
-        sb.Append('}');
-
-        var mapJson = sb.ToString();
-        var script = $$"""
+        _pageShortcuts = shortcuts;
+        _windowBackend.RunPageScript($$"""
             (function(){
-              window.__hermesAccels={{mapJson}};
+              window.__hermesAccels={{shortcuts}};
               if(!window.__hermesAccelListenerInstalled){
                 window.__hermesAccelListenerInstalled=true;
                 document.addEventListener('keydown',function(e){
@@ -279,8 +236,6 @@ internal sealed class LinuxMenuBackend : IMenuBackend
                 },true);
               }
             })();
-            """;
-
-        LinuxNative.WindowRunJavascript(_windowHandle, script);
+            """);
     }
 }

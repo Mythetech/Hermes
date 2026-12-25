@@ -693,7 +693,16 @@ internal sealed class LinuxWindowBackend : IHermesWindowBackend
         WebMessageReceived?.Invoke(message);
     }
 
-    private void OnNativePageLoaded() => PageLoaded?.Invoke();
+    private void OnNativePageLoaded()
+    {
+        IsPageLoaded = true;
+        PageLoaded?.Invoke();
+    }
+
+    /// <summary>Whether a page has finished loading in this window.</summary>
+    internal bool IsPageLoaded { get; private set; }
+
+    internal void RunPageScript(string script) => LinuxNative.WindowRunJavascript(_windowHandle, script);
 
     private void OnNativeWebViewCrash()
     {

@@ -8,6 +8,13 @@ All notable changes to this project will be documented in this file.
 
 - Linux: writing to the clipboard on a Wayland server that offers no input seat, as some headless ones do, throws an `IOException`. It crashed the app
 - Windows: a file dialog filter written as `.dll` or `*.dll` shows the same files as `dll`, and `*.*` shows every file, as on Linux. With `*.dll` the dialog hid `MyPlugin.dll`, and with `*.*` it hid files without an extension
+- Linux: changing a menu item's `Accelerator` changes the key that runs it and the text beside it, and clearing it leaves none. The old key kept working and stayed in the menu
+- Linux: the shortcut of a disabled menu item does nothing, and the page receives the key. It ran the item
+- Linux: items and separators added to a submenu appear in the menu, also in a submenu of a submenu. The submenu was empty
+- Linux: `RemoveMenu` removes the menu from the menu bar. Its name stayed there with nothing to open
+- Linux: with a custom title bar, the shortcut of a menu item added after the page loaded works without a reload
+- Linux: a menu shortcut with the Win key, such as `Win+S`, no longer runs its item when S is pressed on its own
+- Windows and Linux: removing a menu, or on Linux an app menu item, ends its shortcuts. They still ran the removed items
 
 ## [1.5.5] - 2026-12-24
 

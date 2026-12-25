@@ -12,8 +12,8 @@ struct _HermesMenu {
     GtkWidget* menuBar;
     GtkWidget* container;
     MenuItemCallback callback;
-    GHashTable* menuItems;     // itemId -> GtkMenuItem
-    GHashTable* topLevelMenus; // label -> GtkMenu
+    GHashTable* menuItems; // itemId -> GtkMenuItem
+    GHashTable* menus;     // path, such as "File/Recent" -> GtkMenu
 };
 
 HermesMenu* hermes_menu_new(GtkWidget* window, GtkWidget* container, MenuItemCallback callback);
