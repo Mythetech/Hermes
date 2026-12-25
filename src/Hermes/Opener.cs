@@ -21,6 +21,12 @@ public static class Opener
     /// <exception cref="ArgumentException">Thrown when the URL is null, empty, or uses a disallowed scheme.</exception>
     public static void OpenUrl(string url)
     {
+        ThrowIfNotAllowed(url);
+        Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
+    }
+
+    internal static void ThrowIfNotAllowed(string url)
+    {
         ArgumentException.ThrowIfNullOrWhiteSpace(url);
 
         if (!Uri.TryCreate(url, UriKind.Absolute, out var uri))
@@ -28,8 +34,6 @@ public static class Opener
 
         if (!AllowedUrlSchemes.Contains(uri.Scheme))
             throw new ArgumentException($"URL scheme '{uri.Scheme}' is not allowed. Only http and https are supported.", nameof(url));
-
-        Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
     }
 
     /// <summary>

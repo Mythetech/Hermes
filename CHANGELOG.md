@@ -9,6 +9,7 @@ All notable changes to this project will be documented in this file.
 - Windows: items in a submenu can be disabled, checked, relabelled and removed, given a new shortcut, and added with `InsertItem`. `InsertItem` threw, and the others did nothing. Items in the app menu can be changed in the same ways too
 - Windows: a menu item stays disabled or checked when its `Label` or `Accelerator` changes, also in context menus and tray menus. It became enabled and unchecked. In the menu bar, a new label also keeps the shortcut shown beside it
 - Windows: removing a menu bar item frees its shortcut for another item
+- Linux: work sent to the UI thread, such as Blazor renders, `Invoke` and messages to the page, runs while the page sends many messages. It waited until the page fell silent, so an app under a steady stream of them could stop updating
 
 ## [1.5.3] - 2026-12-24
 
