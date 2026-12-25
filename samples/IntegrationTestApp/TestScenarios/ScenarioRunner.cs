@@ -129,6 +129,9 @@ public sealed class ScenarioRunner : IDisposable
             await RunProbeAsync("busy-page", BusyPageProbe.RunAsync);
         }
 
+        if (OperatingSystem.IsMacOS())
+            await RunProbeAsync("dialog-filter", MacDialogFilterProbe.RunAsync);
+
         await RunProbeAsync("close-request-refused", CloseRequestProbe.RefuseAsync);
 
         Finish();
